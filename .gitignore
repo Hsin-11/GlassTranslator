@@ -1,15 +1,54 @@
+# Python / virtual environments
 .venv/
+venv/
+env/
 __pycache__/
 *.py[cod]
-build/
-dist/
+*.pyd
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local runtime data, credentials and diagnostics
+data/
+logs/
 *.log
-GlassTranslator_Windows_x64.zip
-build_staging/
-assets/argos-packages/
-assets/easyocr-models/
-GlassTranslator_Windows_x64_v*.zip
-installer_output/
+settings.json
+history.sqlite3
+.env
+.env.*
+!.env.example
+
+# Downloaded models / local font files (check font licenses before adding)
+assets/paddle-models/
+assets/models/
+models/
+*.onnx
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.model
 assets/fonts/*.ttf
 assets/fonts/*.otf
 assets/fonts/*.ttc
+
+# Generated build / release artifacts
+build/
+dist/
+installer_output/
+build_staging/
+*.exe
+*.msi
+*.zip
+*.spec.bak

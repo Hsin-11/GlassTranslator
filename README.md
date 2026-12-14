@@ -1,28 +1,125 @@
-# Glass Translator 0.2.10
+# Glass Translator
 
-Glass Translator is a floating Windows screen translator that uses OCR to read English text from a selected screen region and displays a Persian translation.
+## تغییرات نسخه ۰٫۴٫۲۰
 
-## Features
+- بازطراحی مرکز کنترل با صفحه «نمای کلی» و کارت‌های وضعیت موتور ترجمه، پروفایل OCR، پوسته و میانبرها.
+- جایگزینی صفحه شلوغ موتور ترجمه با کارت‌های مستقل برای Online، Google Cloud، LM Studio، Marian و دو مدل NLLB.
+- ایجاد صفحه اختصاصی برای هر موتور؛ فقط تنظیمات مربوط به موتور انتخاب‌شده نمایش داده می‌شود.
+- انتقال تنظیمات کم‌استفاده زمان‌بندی، رشته‌های پردازشی CPU و گزارش عیب‌یابی به بخش مستقل «پیشرفته».
+- اضافه‌شدن دسترسی سریع از داشبورد به بخش‌های اصلی مرکز کنترل.
+- هماهنگ‌سازی رنگ کارت‌ها، نشان موتور فعال و آیکون‌ها با پوسته روشن و تاریک.
+- حفظ کلیدهای تنظیمات، منطق ذخیره‌سازی، مسیرهای داخلی و اتصال رویدادهای آزمایش موتور و دریافت مدل.
 
-- Persian-first right-to-left interface with right-aligned Persian labels and inputs.
-- IRANSans / IRANSansX / IRANSansWeb font detection from Windows-installed fonts or `assets/fonts`.
-- EasyOCR screen-region recognition.
-- Online translation through Google Translate's unofficial web endpoint (the only online provider exposed in the UI).
-- Local AI translation through LM Studio's OpenAI-compatible local server.
-- Offline English-to-Persian translation through Argos Translate.
-- Translation history, search, glossary, unified light/dark themes, a bounded de-duplicating translation queue, and global hotkeys including `Ctrl+Shift+D` to switch themes instantly.
+**مترجم زنده زیرنویس برای Windows 10 و Windows 11** — یک ابزار رومیزی مبتنی بر Python و PySide6 برای خواندن متن از محدوده انتخاب‌شده، ترجمه آن و نمایش نتیجه به‌صورت پنل شناور یا جایگزینی متن روی تصویر.
 
-## Run from source
+> وضعیت پروژه: نسخه آزمایشی `0.4.29`. برخی موتورهای آفلاین به نصب وابستگی و دریافت جداگانه مدل نیاز دارند.
 
-- Windows 10/11 x64
-- Python 3.11 x64
+## قابلیت‌ها
 
-Run `setup_windows.bat`, install the offline model with `install_offline_model.bat` if required, and start the app with `run_windows.bat`.
+- انتخاب محدوده دلخواه از بازی یا پنجره و دنبال‌کردن پنجره هدف در صورت پشتیبانی.
+- دریافت تصویر، تشخیص متن با PaddleOCR و پایدارسازی زیرنویس پیش از ترجمه.
+- صف FIFO مستقل برای نگهداری دیالوگ‌های شناسایی‌شده و جلوگیری از حذف نوبت‌های قبلی.
+- صف نمایش جداگانه؛ هر ترجمه حداقل برای مدت قابل‌تنظیم (۱ تا ۱۰ ثانیه) نمایش داده می‌شود و آخرین ترجمه تا رسیدن مورد بعدی باقی می‌ماند.
+- پنل ترجمه شناور و امکان نمایش ترجمه روی محل زیرنویس.
+- حالت مطالعه: با توقف OCR آخرین ترجمه ثابت می‌ماند؛ با شروع مجدد و آماده‌شدن ترجمه بعدی، صف به ترتیب ادامه پیدا می‌کند.
+- موتورهای آنلاین، Google Cloud، LM Studio، Marian NMT و NLLB-200 Fast / Quality.
+- تاریخچه، واژه‌نامه و پوسته روشن / تیره با هویت بصری Aurora Glass.
+- پیش‌نمایش زنده سبک زیرنویس و پنل تنظیمات یکپارچه با نوار شناور.
 
-## Build Windows EXE
+## شروع سریع (Windows)
 
-Run `build_windows_exe.bat` on Windows. It creates `dist/GlassTranslator/GlassTranslator.exe` and a ZIP of the complete application folder. If Inno Setup 6 is installed, it also generates a Windows setup executable with a standard uninstaller. Python is needed on the build machine, not on the computer running the packaged EXE.
+1. Python 3.11 x64 را نصب کنید.
+2. مخزن را Clone کنید یا ZIP آن را دریافت و استخراج کنید.
+3. فایل `scripts\setup_windows.bat` را اجرا کنید.
+4. سپس `scripts\run_windows.bat` را اجرا کنید.
 
-The build script bundles locally available Argos and EasyOCR model files when found. To ensure IRANSans works on machines without that font installed, place a font file licensed for redistribution in `assets/fonts` before building. This source package does not contain the font file itself.
+```powershell
+git clone YOUR_PUBLIC_REPOSITORY_URL
+cd GlassTranslator
+scripts\setup_windows.bat
+scripts\run_windows.bat
+```
 
-See `README_FA.md` for the full Persian guide and `README_BUILD_EXE_FA.md` for build details.
+برای روش نصب دستی و جزئیات بیشتر، [راهنمای فارسی](docs/README_FA.md) و [شروع سریع](docs/START_HERE_FA.md) را ببینید.
+
+## موتورهای آفلاین و مجوز مدل
+
+کد دانلودکننده مدل در مخزن قرار دارد؛ وزن مدل‌ها داخل Git ثبت نمی‌شوند و کاربر آن‌ها را جداگانه دریافت می‌کند. وزن‌های NLLB-200 مورد استفاده این پروژه تحت مجوز **CC-BY-NC-4.0** هستند و استفاده تجاری از آن‌ها مجاز نیست. جزئیات و ارجاع‌ها در [اعلان‌های اجزای ثالث](docs/THIRD_PARTY_NOTICES.md) آمده است.
+
+## ساختار مخزن
+
+```text
+GlassTranslator/
+├── .github/                 # CI و قالب گزارش‌ها
+├── assets/                  # آیکون‌ها و منابع همراه برنامه
+├── docs/                    # مستندات و یادداشت انتشار
+├── glass_translator/        # بسته اصلی برنامه؛ مسیر آن باید ثابت بماند
+│   ├── core/                # صف ترجمه، تاریخچه، پایدارسازی و ردیابی پنجره
+│   ├── ocr/                 # دریافت و تشخیص متن
+│   ├── overlay/              # نمایش و جایگزینی متن
+│   ├── platform/             # یکپارچه‌سازی با Windows
+│   ├── translation/          # مسیریاب و موتورهای ترجمه
+│   └── ui/                  # رابط PySide6
+├── scripts/                 # نصب، اجرا، تست، دریافت مدل و ساخت EXE
+├── tests/                   # تست‌های خودکار
+├── main.py                  # نقطه ورود برنامه و Worker مستقل NLLB
+├── requirements*.txt        # وابستگی‌های اصلی و اختیاری
+└── VERSION                  # نسخه یگانه انتشار
+```
+
+ساختار داخل `glass_translator/` عمداً دست‌نخورده نگه داشته شده است؛ importها، اجرای Worker با `python -m`، اسکریپت‌های ویندوز و فایل PyInstaller به این نام و مسیر وابسته‌اند. برای مرتب‌سازی بیشتر، مستندات و فایل‌های مخصوص GitHub در پوشه‌های جدا قرار گرفته‌اند، نه اینکه کد اجرایی جابه‌جا شود.
+
+## تست
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+python -m compileall -q .
+```
+
+تست‌ها بیشتر منطق مستقل و قراردادهای داخلی را بررسی می‌کنند؛ موفقیت آن‌ها به‌تنهایی جای تست واقعی OCR، بازی، NLLB یا ظاهر PySide6 روی Windows را نمی‌گیرد.
+
+## مستندات و مشارکت
+
+- [راهنمای کامل فارسی](docs/README_FA.md)
+- [راهنمای موتورهای ترجمه](docs/TRANSLATION_ENGINES_FA.md)
+- [راهنمای ساخت نسخه اجرایی](docs/README_BUILD_EXE_FA.md)
+- [ساختار و مرزبندی پوشه‌ها](docs/REPOSITORY_STRUCTURE_FA.md)
+- [راهنمای مشارکت](CONTRIBUTING.md)
+- [گزارش آسیب‌پذیری امنیتی](SECURITY.md)
+
+## مجوز پروژه
+
+برای خود کد Glass Translator هنوز مجوز انتشار مستقل تعیین نشده است. عمومی بودن مخزن به‌تنهایی به معنای اعطای مجوز بازاستفاده، تغییر یا توزیع نیست. مجوز هر وابستگی و مدل ثالث جداگانه است؛ پیش از تعیین مجوز نهایی، فایل `LICENSE` اضافه نکنید یا مجوز اجزای ثالث را به کل پروژه تعمیم ندهید.
+
+### بهینه‌سازی OCR در نسخه ۰٫۴٫۱۱
+
+در نسخه ۰٫۴٫۱۲ پروفایل OCR جزئیات مدل فعال و اندازه ورودی را در تنظیمات نشان می‌دهد و پس از بارگذاری، انتخاب واقعی را در گزارش وضعیت تأیید می‌کند. اندازه ورودی تشخیص متن بر اساس پروفایل سریع/متعادل/دقیق کنترل می‌شود. مقدار زمان OCR به سخت‌افزار و ابعاد ناحیه انتخابی بستگی دارد؛ نتیجه را در گزارش زنده برنامه بررسی کنید.
+
+
+### تشخیص اعمال پروفایل OCR در نسخه ۰٫۴٫۱۲
+
+در پنجره تنظیمات، جزئیات مدل و سقف اندازه ورودی هر پروفایل نمایش داده می‌شود. پس از راه‌اندازی موتور، گزارش وضعیت نام پروفایل و مدل فعال را نشان می‌دهد. گزارش کارایی زنده نیز ابعاد واقعی ورودی OCR را نمایش می‌دهد. برای پردازنده‌های کم‌مصرف با حداکثر چهار پردازنده منطقی، مقدار پیش‌فرض تعداد رشته‌های پردازشی ۲ است؛ تنظیمات ذخیره‌شده کاربران بازنویسی نمی‌شود.
+
+### صف مستقل نمایش ترجمه در نسخه ۰٫۴٫۱۳
+
+ترجمه هر دیالوگ پس از تکمیل وارد صف نمایش جداگانه می‌شود. رسیدن زیرنویس جدید یا پاک‌شدن متن OCR، ترجمه‌ای را که روی صفحه است حذف نمی‌کند. هر نتیجه، مختصات زیرنویس اصلی خود را همراه دارد و به‌ترتیب تکمیل ترجمه‌ها نمایش داده می‌شود. مدت نمایش هر ترجمه از تنظیمات ظاهر قابل تغییر است (۱ تا ۱۰ ثانیه، پیش‌فرض ۲ ثانیه). تصاویر به موتور ترجمه ارسال نمی‌شوند؛ موتور ترجمه فقط متن تشخیص‌داده‌شده و یکتا را دریافت می‌کند.
+
+### حالت مطالعه و ماندگاری آخرین ترجمه در نسخه ۰٫۴٫۱۸
+
+دو رفتار جداگانه وجود دارد:
+
+- **ماندگاری عادی کپشن:** زمان ۱ تا ۱۰ ثانیه، حداقل زمان نمایش هر ترجمه است. اگر ترجمه بعدی هنوز آماده نشده باشد، آخرین ترجمه پس از پایان این زمان پاک نمی‌شود و تا آماده‌شدن نتیجه بعدی باقی می‌ماند.
+- **حالت مطالعه هنگام توقف:** گزینه «با توقف (F11)، آخرین ترجمه را برای مطالعه نگه دار» فقط رفتار توقف را فعال یا غیرفعال می‌کند؛ این گزینه به‌تنهایی OCR را متوقف نمی‌کند. با زدن F11، آخرین ترجمه و زمان نمایش آن ثابت می‌شود. با F10 پردازش از سر گرفته می‌شود و متن ثابت تا رسیدن ترجمه موفق بعدی باقی می‌ماند؛ سپس صف نمایش به ترتیب FIFO ادامه پیدا می‌کند.
+
+**نکته Overlay:** اگر Capture از مسیر MSS استفاده کند و امکان مستثناکردن پنجره ترجمه از تصویر کپچر فراهم نباشد، Overlay هنگام OCR فعال ممکن است موقتاً پنهان شود تا OCR ترجمه فارسی خودش را دوباره نخواند. بعد از توقف OCR، در صورت فعال‌بودن حالت مطالعه، آخرین ترجمه دوباره نمایش داده می‌شود.
+
+### جهت متن فارسی و انگلیسی در نسخه ۰٫۴٫۱۸
+
+جهت متن در مرکز کنترل، ورودی‌ها و گزارش زنده بر اساس محتوای هر متن تعیین می‌شود: متن فارسی راست‌چین و راست‌به‌چپ، متن انگلیسی چپ‌چین و چپ‌به‌راست است. در تاریخچه نیز ستون متن انگلیسی در سمت چپ و ترجمه فارسی در سمت راست باقی می‌ماند.
+
+
+## تغییرات نسخه ۰٫۴٫۲۵
+- حفظ نشان GT و منوی بخش‌ها در سمت چپ؛ قرارگیری محتوای صفحه در سمت راست با راست‌چین‌بودن متن فارسی.
+- کاهش سربار Capture در پردازنده‌های کم‌توان با نمونه‌برداری تطبیقی؛ سرعت inference OCR همچنان وابسته به سخت‌افزار و backend است.
+- جزئیات در `docs/releases/RELEASE_NOTES_v0.4.27.md`.

@@ -1,0 +1,2 @@
+# Optional Windows Graphics Capture backend; MSS remains available as fallback.
+wgcapture==0.2.0
