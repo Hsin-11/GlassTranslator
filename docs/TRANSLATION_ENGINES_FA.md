@@ -1,4 +1,4 @@
-# موتورهای ترجمه Glass Translator 0.4.29
+# موتورهای ترجمه Glass Translator 0.4.30
 
 ## آنلاین رایگان و بدون API Key
 

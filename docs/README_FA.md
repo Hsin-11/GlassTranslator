@@ -1,4 +1,4 @@
-# Glass Translator 0.4.29
+# Glass Translator 0.4.30
 
 مترجم زندهٔ زیرنویس و دیالوگ بازی‌های ویندوزی. برنامه ناحیهٔ انتخاب‌شده را می‌خواند، متن انگلیسی را با OCR تشخیص می‌دهد و ترجمه فارسی را مستقیماً روی همان محل نمایش می‌دهد.
 
@@ -89,25 +89,27 @@
 
 ## تست و ساخت EXE
 
-اجرای تست‌ها:
+اجرای تست‌های سورس:
 
 ```bat
 scripts\test_windows.bat
 ```
 
-ساخت نسخه قابل‌انتشار:
+ساخت بسته‌ی استاندارد Windows x64:
 
 ```bat
-scripts\build_windows_exe.bat
+packaging\build_windows.bat
 ```
 
-اگر CTranslate2 در محیط ساخت نصب شود، PyInstaller آن را برای هر دو موتور NLLB Fast و Quality جمع‌آوری می‌کند؛ در غیر این صورت برنامه پایه ساخته می‌شود و موتور NLLB در نسخه اجرایی در دسترس نخواهد بود. وزن مدل‌ها داخل ZIP سورس یا EXE قرار نمی‌گیرند.
+Build در محیط مستقل `.venv-build` اجرا می‌شود. وابستگی‌های اجباری، تست‌ها و Runtime بسته‌بندی‌شده بررسی می‌شوند؛ در صورت شکست هر دروازه اجباری، ZIP انتشار ساخته نمی‌شود. گزارش در `release\build.log` قرار می‌گیرد. خروجی Onedir شامل `GlassTranslator.exe`، `GlassTranslatorNLLBWorker.exe` و پوشه `_internal` است؛ هر سه باید کنار هم بمانند. ZIP نسخه‌دار و فایل SHA-256 در `release/` ساخته می‌شوند. ساخت Installer با `packaging\build_installer.bat` اختیاری است. وزن مدل‌ها داخل ZIP یا EXE قرار نمی‌گیرند.
 
 ## محدودیت‌های تأیید
 
-تست‌های خودکار و بررسی نحوی در محیط توسعه انجام می‌شوند. اجرای واقعی Windows.Graphics.Capture، بازی‌های محافظت‌شده/DRM، عبور کلیک Overlay، نصب CTranslate2 و مصرف CPU باید روی ویندوز هدف آزمایش شوند. در Fullscreen Exclusive ممکن است بازی اجازه نمایش Overlay یا Capture ندهد؛ Borderless/Windowed معمولاً سازگارتر است.
+تست‌های خودکار، بررسی وابستگی‌ها و Runtime Smoke Tests در فرایند Build ویندوز اجرا می‌شوند. اجرای واقعی Windows.Graphics.Capture در بازی‌های هدف، بازی‌های محافظت‌شده/DRM، عبور کلیک Overlay و مصرف CPU همچنان باید روی سیستم مقصد آزمایش شوند. در Fullscreen Exclusive ممکن است بازی اجازه نمایش Overlay یا Capture ندهد؛ Borderless/Windowed معمولاً سازگارتر است.
 
 ## مجوزها و انتساب‌ها
+
+استاندارد ساخت EXE در `docs/RELEASE_STANDARD_FA.md` ثبت شده است. License اختصاصی کد پروژه هنوز تعیین نشده؛ این موضوع مانع Build نیست، اما پیش از توزیع عمومی باید تکلیف آن روشن شود. فایل `THIRD_PARTY_NOTICES.md` اطلاعیه‌های اجزای ثالث و مدل‌ها را ثبت می‌کند. خروجی فعلی نیز امضای دیجیتال ندارد و ممکن است SmartScreen هشدار ناشر ناشناس نشان دهد.
 
 الگوی کلی Overlay و دنبال‌کردن پنجره از WindowTranslator الهام گرفته و مستقلاً در Python/PySide6 بازپیاده‌سازی شده است. الگوی دانلود مدل و انتخاب موتور آفلاین نیز با الهام از تجربه LingoLay به‌صورت مستقل پیاده‌سازی شده؛ هیچ فایل سورس LingoLay کپی نشده است. جزئیات در `THIRD_PARTY_NOTICES.md` آمده است.
 
@@ -139,5 +141,5 @@ scripts\build_windows_exe.bat
 
 ## آخرین تغییرات
 
-- [نسخه ۰٫۴٫۲۸ — جایگزینی نشان متنی با آیکون برنامه](releases/RELEASE_NOTES_v0.4.29.md)
+- [نسخه ۰٫۴٫۲۸ — جایگزینی نشان متنی با آیکون برنامه](releases/RELEASE_NOTES_v0.4.28.md)
 - [نسخه ۰٫۴٫۲۷ — یکپارچه‌سازی راست‌به‌چپ نوشته‌های فارسی](releases/RELEASE_NOTES_v0.4.27.md)

@@ -37,10 +37,30 @@ class NLLBWorkerClientTests(unittest.TestCase):
                 [__import__("sys").executable, "-m", "glass_translator.translation.nllb_worker"],
             )
 
-    def test_frozen_command_relaunches_application_in_worker_mode(self):
+    def test_frozen_command_uses_the_dedicated_sibling_worker_executable(self):
         client = _NLLBWorkerClient()
-        with patch("glass_translator.translation.nllb_client.sys.frozen", True, create=True):
-            self.assertEqual(client._command(), [__import__("sys").executable, "--nllb-worker"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            app_exe = Path(temp_dir) / "GlassTranslator.exe"
+            worker_exe = Path(temp_dir) / "GlassTranslatorNLLBWorker.exe"
+            app_exe.touch()
+            worker_exe.touch()
+            with (
+                patch("glass_translator.translation.nllb_client.sys.frozen", True, create=True),
+                patch("glass_translator.translation.nllb_client.sys.executable", str(app_exe)),
+            ):
+                self.assertEqual(client._command(), [str(worker_exe)])
+
+    def test_frozen_command_fails_clearly_when_worker_executable_is_missing(self):
+        client = _NLLBWorkerClient()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            app_exe = Path(temp_dir) / "GlassTranslator.exe"
+            app_exe.touch()
+            with (
+                patch("glass_translator.translation.nllb_client.sys.frozen", True, create=True),
+                patch("glass_translator.translation.nllb_client.sys.executable", str(app_exe)),
+            ):
+                with self.assertRaisesRegex(Exception, "فایل اجرای مستقل موتور NLLB پیدا نشد"):
+                    client._command()
 
     def test_request_uses_json_lines_and_validates_response_id(self):
         client = _NLLBWorkerClient()

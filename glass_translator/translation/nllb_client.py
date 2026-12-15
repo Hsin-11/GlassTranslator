@@ -30,7 +30,16 @@ class _NLLBWorkerClient:
 
     def _command(self) -> list[str]:
         if getattr(sys, "frozen", False):
-            return [sys.executable, "--nllb-worker"]
+            # The GUI executable uses the Windows GUI subsystem and may not
+            # expose stdin/stdout to a child process. The release therefore
+            # ships a small console-subsystem worker next to the main EXE.
+            worker_exe = Path(sys.executable).with_name("GlassTranslatorNLLBWorker.exe")
+            if not worker_exe.is_file():
+                raise NLLBTranslationError(
+                    "فایل اجرای مستقل موتور NLLB پیدا نشد. بسته نصب ناقص است؛ "
+                    "کل پوشه Glass Translator را دوباره استخراج یا نصب کن."
+                )
+            return [str(worker_exe)]
         return [sys.executable, "-m", "glass_translator.translation.nllb_worker"]
 
     def _start(self) -> None:
@@ -46,8 +55,10 @@ class _NLLBWorkerClient:
         env["GLASS_NLLB_WORKER"] = "1"
         # Paddle may register native DLL directories in the parent process. Those
         # registrations are process-local and are intentionally not copied here.
-        project_root = Path(__file__).resolve().parents[2]
-        if not getattr(sys, "frozen", False):
+        if getattr(sys, "frozen", False):
+            project_root = Path(sys.executable).resolve().parent
+        else:
+            project_root = Path(__file__).resolve().parents[2]
             existing = env.get("PYTHONPATH", "")
             env["PYTHONPATH"] = str(project_root) + (os.pathsep + existing if existing else "")
 

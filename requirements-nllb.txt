@@ -1,3 +1,2 @@
-# Optional offline NLLB-200 Fast runtime (Python 3.11 x64 on Windows).
-# Install only when the NLLB engine is selected; model weights are downloaded separately.
+# Required for a full-featured Windows release; model weights remain separate.
 ctranslate2==4.9.3

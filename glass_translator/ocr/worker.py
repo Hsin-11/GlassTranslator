@@ -4,11 +4,15 @@ import gc
 import os
 import threading
 import time
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
 from glass_translator.core.overlay_geometry import rects_close
+from glass_translator.config import BASE_DIR
 from glass_translator.ocr.utils import (
     extract_text_layout,
     frame_change_detected,
@@ -687,9 +691,25 @@ class OCRWorker(QThread):
                     try:
                         reader, _device = self._create_ocr(profile)
                     except Exception as exc:
+                        # Keep the full chained PaddleX/PaddleOCR traceback. The
+                        # top-level RuntimeError intentionally hides the original
+                        # DependencyError unless its __cause__ is preserved.
+                        log_path = Path(BASE_DIR) / "logs" / "ocr_startup.log"
+                        try:
+                            log_path.parent.mkdir(parents=True, exist_ok=True)
+                            with log_path.open("a", encoding="utf-8") as handle:
+                                handle.write(
+                                    f"\n[{datetime.now(timezone.utc).isoformat()}] "
+                                    "PaddleOCR pipeline initialization failed\n"
+                                )
+                                handle.write(traceback.format_exc())
+                                handle.write("\n")
+                        except OSError:
+                            log_path = Path("logs") / "ocr_startup.log"
                         self.fatal_error.emit(
-                            "راه‌اندازی PaddleOCR/PP-OCRv6 ناموفق بود. اتصال اینترنت برای دریافت اولیه مدل‌ها "
-                            f"را بررسی کن. جزئیات: {type(exc).__name__}: {exc}"
+                            "راه‌اندازی PaddleOCR/PP-OCRv6 ناموفق بود. ممکن است مدل‌ها برای نخستین اجرا "
+                            "نیاز به دریافت داشته باشند؛ اما علت دقیق در گزارش فنی ثبت شده است. "
+                            f"جزئیات: {type(exc).__name__}: {exc}\nگزارش: {log_path}"
                         )
                         self._shutdown_event.set()
                         break

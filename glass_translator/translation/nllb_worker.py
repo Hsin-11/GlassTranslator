@@ -87,7 +87,21 @@ def main() -> int:
                 stdout.write(json.dumps(response, ensure_ascii=True) + "\n")
                 stdout.flush()
                 return 0
-            if command == "unload":
+            if command == "self_check":
+                with redirect_stdout(stderr):
+                    import ctranslate2
+                    import tokenizers
+                    from tokenizers import Tokenizer
+
+                if not hasattr(ctranslate2, "Translator") or not hasattr(Tokenizer, "from_file"):
+                    raise NLLBTranslationError("CTranslate2/Tokenizers runtime API is incomplete.")
+                response = {
+                    "id": request_id,
+                    "ok": True,
+                    "ctranslate2": str(getattr(ctranslate2, "__version__", "unknown")),
+                    "tokenizers": str(getattr(tokenizers, "__version__", "unknown")),
+                }
+            elif command == "unload":
                 with redirect_stdout(stderr):
                     unload_nllb_engine()
                 response = {"id": request_id, "ok": True, "unloaded": True}

@@ -1,31 +1,28 @@
-Glass Translator 0.4.29 — محتوای بسته سورس
+Glass Translator 0.4.30 — محتوای بسته سورس و استاندارد انتشار
 
-- نقطه ورود: main.py؛ فقط برنامه را از بسته glass_translator اجرا می‌کند.
+- نقطه ورود برنامه: main.py
 - کنترل برنامه: glass_translator/app.py
 - تنظیمات و مسیرهای داده: glass_translator/config.py
-- هسته: glass_translator/core/ شامل تاریخچه، تثبیت زیرنویس، بافر ترجمه، هندسه Overlay و ردیابی پنجره
-- OCR و Capture: glass_translator/ocr/ شامل Worker و توابع پردازش تصویر
-- ترجمه: glass_translator/translation/ شامل Router، Marian ONNX، NLLB Fast و NLLB Quality
+- هسته: glass_translator/core/
+- OCR و Capture: glass_translator/ocr/
+- ترجمه: glass_translator/translation/
 - رابط کاربری: glass_translator/ui/
-- نمایش ترجمه روی متن اصلی: glass_translator/overlay/
+- Overlay: glass_translator/overlay/
 - میانبر و توابع ویندوز: glass_translator/platform/
 - منابع گرافیکی: assets/
-- اسکریپت‌های نصب، اجرا، آزمایش، دریافت مدل و ساخت EXE: scripts/
-- مستندات و راهنمای فارسی: docs/؛ یادداشت نسخه‌ها در docs/releases/
+- اسکریپت‌های توسعه، نصب و اجرا: scripts/
+- تعریف یگانه PyInstaller: packaging/GlassTranslator.spec
+- مسیر واحد Build ویندوز: packaging/build_windows.bat و packaging/build.py
+- ساخت Installer اختیاری: packaging/build_installer.bat و packaging/installer/
+- مستندات فارسی: docs/
 - تست‌های خودکار: tests/
-- وابستگی‌های اختیاری: requirements-nllb.txt و requirements-wgcapture.txt
+- نسخه یگانه برنامه: VERSION
 
-مدل‌های OCR، Marian و NLLB داخل ZIP سورس نیستند و جداگانه دریافت می‌شوند.
-NLLB Fast حدود ۶۳۰ مگابایت و NLLB Quality 1.3B حدود ۱٫۴ گیگابایت است.
-هر دو وزن NLLB با مجوز CC-BY-NC-4.0 هستند و استفاده تجاری را مجاز نمی‌کنند.
+خروجی انتشار Windows x64 از نوع PyInstaller Onedir است: GlassTranslator.exe باید همراه پوشه _internal باقی بماند. ZIP نسخه‌دار، SHA-256، Manifest فایل‌ها و قفل نسخه وابستگی‌ها توسط Build تولید می‌شوند.
 
-صف ترجمه: یک ترجمه هم‌زمان و حداکثر ۱۲۸ دیالوگ مستقل در صف FIFO نگه داشته می‌شوند.
-تغییرات تدریجی همان دیالوگ در همان جایگاه ادغام می‌شوند؛ دیالوگ‌های مستقل به ترتیب ورود پردازش می‌شوند.
-صف فریم OCR کوتاه و بدون backpressure است؛ هنگام کندی OCR، قدیمی‌ترین فریم منتظر حذف می‌شود تا Capture در زمان واقعی بماند.
-پردازش NLLB/CTranslate2 از پردازش اصلی جداست و گزارش آن در logs\nllb_worker.log ذخیره می‌شود.
+Runtimeهای PaddlePaddle CPU، PaddleOCR، ONNX Runtime و CTranslate2 در نسخه کامل انتشار همراه EXE بسته‌بندی می‌شوند. WGCapture اختیاری است و در صورت نبودن، MSS fallback استفاده می‌شود.
+
+وزن مدل‌های OCR، Marian و NLLB داخل EXE/ZIP نیستند و جداگانه در اولین نیاز دریافت می‌شوند. وزن‌های NLLB تحت مجوز CC-BY-NC-4.0 و فقط برای استفاده غیرتجاری هستند.
 
 
-موارد افزوده نسخه ۰٫۴٫۲۰:
-- بازطراحی مرکز کنترل با داشبورد نمای کلی و کارت‌های وضعیت.
-- صفحه مستقل برای هر یک از شش موتور ترجمه و انتقال گزینه‌های کم‌استفاده به بخش پیشرفته.
-- تست‌های قرارداد چیدمان جدید مرکز کنترل و یادداشت انتشار نسخه ۰٫۴٫۲۰.
+فایل اجرایی GlassTranslatorNLLBWorker.exe برای اجرای مستقل و امن پردازش NLLB در ویندوز همراه بسته قرار می‌گیرد.

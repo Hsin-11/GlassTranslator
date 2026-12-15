@@ -1,6 +1,6 @@
 # Glass Translator
 
-## Version 0.4.29
+## Version 0.4.30
 
 - Replaced the Control Center `GT` text mark with the existing `assets/glass_translator.ico` application icon.
 - Added source and PyInstaller resource-path resolution with PNG/text fallbacks.
@@ -14,7 +14,7 @@
 
 A Windows 10/11 desktop subtitle translator built with Python and PySide6. It captures a selected screen or game region, recognizes text, translates recognized dialogue, and displays the result in a floating caption panel or as an in-place overlay.
 
-**Current version:** `0.4.29` (experimental). Some offline engines require optional dependencies and separately downloaded model weights.
+**Current version:** `0.4.30`. The Windows release is built as a validated PyInstaller onedir package; model weights remain separate downloads.
 
 ## Features
 
@@ -41,6 +41,16 @@ scripts\run_windows.bat
 ```
 
 See [the Persian guide](docs/README_FA.md) and [quick-start guide](docs/START_HERE_FA.md) for additional setup details.
+
+## Windows executable release
+
+Build on Windows 10/11 x64 with CPython 3.11 x64 using the single entry point:
+
+```bat
+packaging\build_windows.bat
+```
+
+The pipeline installs and verifies required runtimes, runs tests, builds a GUI executable plus a separate console-subsystem NLLB worker in one onedir package, validates both frozen entry points, then creates a versioned ZIP, SHA-256, file manifest, and exact dependency lock. Keep `GlassTranslator.exe`, `GlassTranslatorNLLBWorker.exe`, and `_internal` together. See [the build guide](docs/README_BUILD_EXE_FA.md).
 
 ## NLLB model notice
 

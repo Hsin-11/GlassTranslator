@@ -18,11 +18,11 @@ from typing import Callable
 import requests
 
 from glass_translator.config import BASE_DIR
+from glass_translator.version import USER_AGENT
 
 MODEL_LICENSE = "CC-BY-NC-4.0"
 HF_ENDPOINT = os.environ.get("GLASS_TRANSLATOR_HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 INSTALLED_MARKER = ".installed.json"
-USER_AGENT = "GlassTranslator/0.4.7"
 
 
 @dataclass(frozen=True)

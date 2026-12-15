@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from glass_translator.version import USER_AGENT
+
 from typing import Any
 from html import unescape
 import asyncio
@@ -61,7 +63,7 @@ def _translate_google_cloud(text: str, settings: dict[str, Any]) -> str:
             "https://translation.googleapis.com/language/translate/v2",
             params={"key": api_key},
             json={"q": text, "source": "en", "target": "fa", "format": "text", "model": "nmt"},
-            headers={"Content-Type": "application/json", "User-Agent": "GlassTranslator/0.4.7"},
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
             timeout=(5, 25),
         )
         response.raise_for_status()
@@ -171,7 +173,7 @@ def _translate_mozhi(text: str, endpoint: str, engine: str = "google") -> str:
         response = requests.get(
             url,
             params={"engine": engine, "from": "en", "to": "fa", "text": text},
-            headers={"Accept": "application/json", "User-Agent": "GlassTranslator/0.4.7"},
+            headers={"Accept": "application/json", "User-Agent": USER_AGENT},
             timeout=(2, 5),
         )
         response.raise_for_status()
@@ -220,7 +222,7 @@ def _translate_mymemory(text: str) -> str:
             response = requests.get(
                 _MYMEMORY_URL,
                 params={"q": chunk, "langpair": "en|fa", "mt": "1"},
-                headers={"Accept": "application/json", "User-Agent": "GlassTranslator/0.4.7"},
+                headers={"Accept": "application/json", "User-Agent": USER_AGENT},
                 timeout=(2, 7),
             )
             response.raise_for_status()

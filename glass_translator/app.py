@@ -15,6 +15,7 @@ from PySide6.QtGui import QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from glass_translator.config import MODE_NAMES, THEMES, load_settings, save_settings, ensure_app_dir
+from glass_translator.version import application_version
 from glass_translator.core.history import HistoryManager
 from glass_translator.core.caption_hold import CaptionHoldState
 from glass_translator.ocr.worker import OCRWorker
@@ -39,8 +40,6 @@ def app_resource_path(relative_path: str) -> Path:
     frozen_root = getattr(sys, "_MEIPASS", None)
     base = Path(frozen_root) if frozen_root else Path(__file__).resolve().parents[1]
     return base / relative_path
-
-
 
 
 def apply_application_palette(app: QApplication, settings: dict[str, Any] | None = None) -> None:
@@ -1312,7 +1311,7 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     initial_settings = load_settings()
     configure_application_appearance(app, initial_settings)
-    app.setApplicationVersion("0.4.29")
+    app.setApplicationVersion(application_version())
     controller = AppController(app)
     # Keep a strong reference while the tool-style windows are active.
     app._glass_translator_controller = controller  # type: ignore[attr-defined]

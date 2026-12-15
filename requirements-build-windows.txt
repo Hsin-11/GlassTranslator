@@ -1,0 +1,2 @@
+# Windows x64 release packager. Keep this exact to avoid silent bootloader changes.
+PyInstaller==6.22.3
