@@ -10,6 +10,7 @@ into CTranslate2 (including the kmpc_end_masked entry-point failure).
 import json
 import os
 import sys
+import traceback
 from contextlib import redirect_stdout
 from typing import TextIO
 
@@ -117,6 +118,9 @@ def main() -> int:
             else:
                 raise NLLBTranslationError(f"فرمان ناشناختهٔ NLLB worker: {command}")
         except Exception as exc:
+            # Keep protocol stdout strictly JSONL; detailed native/DLL failures go
+            # to the worker stderr file configured by the parent process.
+            traceback.print_exc(file=stderr)
             response = {"id": request_id, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
         try:
             stdout.write(json.dumps(response, ensure_ascii=True) + "\n")

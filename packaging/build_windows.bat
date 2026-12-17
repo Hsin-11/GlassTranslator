@@ -5,12 +5,16 @@ for %%I in ("%PROJECT_ROOT%") do set "PROJECT_ROOT=%%~fI"
 cd /d "%PROJECT_ROOT%"
 title Glass Translator - Windows x64 Release Builder
 
-set "RECREATE_ENV=0"
+rem A release build starts from a clean environment by default.
+rem Use --reuse-env only when deliberately debugging a prepared toolchain.
+set "RECREATE_ENV=1"
 set "BUILD_ARGS="
 :parse_args
 if "%~1"=="" goto args_parsed
 if /I "%~1"=="--recreate-env" (
   set "RECREATE_ENV=1"
+) else if /I "%~1"=="--reuse-env" (
+  set "RECREATE_ENV=0"
 ) else (
   set "BUILD_ARGS=%BUILD_ARGS% %~1"
 )
@@ -65,6 +69,7 @@ if not "%RESULT%"=="0" goto failed
 
 echo.
 echo [SUCCESS] Portable release package has been created.
+echo OCR Tiny, Small and Medium models were bundled and offline-tested.
 echo Open the release folder for the ZIP, SHA-256, and dependency lock.
 if not defined CI pause
 exit /b 0

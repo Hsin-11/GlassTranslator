@@ -39,6 +39,8 @@ STAGING_ROOT = RELEASE_DIR / "staging"
 METADATA_DIR = RELEASE_DIR / "metadata"
 MAIN_VERSION_INFO = METADATA_DIR / "glass_translator_version_info.txt"
 WORKER_VERSION_INFO = METADATA_DIR / "nllb_worker_version_info.txt"
+OCR_MODEL_DIR = ROOT / "build" / "ocr-models"
+DEPENDENCY_LOCK_SOURCE = ROOT / "packaging" / "requirements-windows.lock.txt"
 PADDLE_INDEX = "https://www.paddlepaddle.org.cn/packages/stable/cpu/"
 
 REQUIRED_IMPORTS = {
@@ -187,38 +189,73 @@ def reset_previous_outputs() -> None:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def install_dependencies(require_wgcapture: bool) -> bool:
+def _write_source_dependency_lock() -> None:
+    """Create a target-specific, exact lock after the first clean resolution.
+
+    The lock is committed with the source after the initial Windows build and
+    replayed on subsequent builds. It intentionally excludes optional WGCapture
+    so the fallback path does not change the required runtime lock.
+    """
+    result = subprocess.run(
+        [sys.executable, "-m", "pip", "freeze"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=180,
+    )
+    lock_text = (
+        "# Generated on Windows x64 for CPython 3.11. Commit this file to replay the same resolved environment.\n"
+        "# Refresh only intentionally with packaging\\build_windows.bat --refresh-dependency-lock\n"
+        + result.stdout.strip()
+        + "\n"
+    )
+    DEPENDENCY_LOCK_SOURCE.write_text(lock_text, encoding="utf-8", newline="\n")
+    log(f"Created exact dependency lock: {DEPENDENCY_LOCK_SOURCE.relative_to(ROOT)}")
+
+
+def install_dependencies(require_wgcapture: bool, refresh_dependency_lock: bool = False) -> bool:
     python = sys.executable
-    run(
-        [python, "-m", "pip", "install", "--upgrade", "-i", PADDLE_INDEX, "-r", ROOT / "requirements-paddle-cpu.txt"],
-        description="Installing the pinned PaddlePaddle CPU runtime from the official CPU wheel index",
-    )
-    run(
-        [
-            python,
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            "-r",
-            ROOT / "requirements.txt",
-            "-c",
-            ROOT / "requirements-paddle-cpu.txt",
-        ],
-        description="Installing the application runtime dependencies",
-    )
-    run(
-        [python, "-m", "pip", "install", "--upgrade", "-r", ROOT / "requirements-nllb.txt"],
-        description="Installing CTranslate2; it is mandatory in the full release package",
-    )
-    run(
-        [python, "-m", "pip", "install", "--upgrade", "-r", ROOT / "requirements-build-windows.txt"],
-        description="Installing the pinned PyInstaller toolchain",
-    )
+    use_locked_environment = DEPENDENCY_LOCK_SOURCE.is_file() and not refresh_dependency_lock
+    if use_locked_environment:
+        run(
+            [python, "-m", "pip", "install", "--no-input", "--index-url", PADDLE_INDEX, "--extra-index-url", "https://pypi.org/simple", "-r", DEPENDENCY_LOCK_SOURCE],
+            description="Replaying the checked-in exact Windows dependency lock",
+        )
+    else:
+        run(
+            [python, "-m", "pip", "install", "--no-input", "-i", PADDLE_INDEX, "-r", ROOT / "requirements-paddle-cpu.txt"],
+            description="Installing the pinned PaddlePaddle CPU runtime from the official CPU wheel index",
+        )
+        run(
+            [
+                python,
+                "-m",
+                "pip",
+                "install",
+                "--no-input",
+                "-r",
+                ROOT / "requirements.txt",
+                "-c",
+                ROOT / "requirements-paddle-cpu.txt",
+            ],
+            description="Installing the application runtime dependencies",
+        )
+        run(
+            [python, "-m", "pip", "install", "--no-input", "-r", ROOT / "requirements-nllb.txt"],
+            description="Installing CTranslate2; it is mandatory in the full release package",
+        )
+        run(
+            [python, "-m", "pip", "install", "--no-input", "-r", ROOT / "requirements-build-windows.txt"],
+            description="Installing the pinned PyInstaller toolchain",
+        )
+        _write_source_dependency_lock()
 
     try:
         run(
-            [python, "-m", "pip", "install", "--upgrade", "-r", ROOT / "requirements-wgcapture.txt"],
+            [python, "-m", "pip", "install", "--no-input", "-r", ROOT / "requirements-wgcapture.txt"],
             description="Installing the optional Windows Graphics Capture backend",
         )
         return True
@@ -371,6 +408,27 @@ def rebuild_without_wgcapture() -> None:
         check_frozen_runtime(mode)
 
 
+def prepare_ocr_model_bundle(refresh: bool = False) -> dict[str, object]:
+    """Download/cache and SHA-256 validate Tiny, Small and Medium model pairs."""
+    command: list[str | Path] = [
+        sys.executable,
+        ROOT / "packaging" / "prepare_ocr_models.py",
+        "--output-dir",
+        OCR_MODEL_DIR,
+    ]
+    if refresh:
+        command.append("--refresh")
+    run(command, description="Preparing the official local PP-OCRv6 Tiny/Small/Medium model bundle")
+    sys.path.insert(0, str(ROOT))
+    from glass_translator.ocr.models import verify_model_manifest
+
+    manifest = verify_model_manifest(OCR_MODEL_DIR, verify_hashes=True)
+    if set(manifest.get("profiles", {})) != {"tiny", "small", "medium"}:
+        raise RuntimeError("The OCR model preparation step did not produce all three profiles.")
+    log("All six detector/recognizer model assets passed local SHA-256 and structure validation")
+    return manifest
+
+
 def run_quality_gates(skip_tests: bool) -> None:
     run(
         [sys.executable, "-m", "compileall", "-q", "glass_translator", "main.py", "packaging"],
@@ -476,14 +534,15 @@ def check_frozen_runtime(mode: str) -> None:
             cwd=PACKAGE_DIR,
             env=env,
             check=False,
-            timeout=240,
+            timeout=1200 if mode == "ocr" else 240,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"Frozen runtime check '{mode}' timed out after 240 seconds.") from exc
+        limit = 1200 if mode == "ocr" else 240
+        raise RuntimeError(f"Frozen runtime check '{mode}' timed out after {limit} seconds.") from exc
 
     if result.stdout:
         _write(result.stdout)
@@ -554,7 +613,12 @@ def check_nllb_worker_executable() -> None:
     _write(stdout or "")
     _write(stderr or "")
     if process.returncode != 0:
-        raise RuntimeError(f"NLLB worker exited with code {process.returncode}.")
+        raise RuntimeError(
+            "NLLB worker failed during its native-import/protocol smoke test.\n"
+            f"Exit code: {process.returncode}\n"
+            f"Stdout:\n{stdout or '<empty>'}\n"
+            f"Stderr:\n{stderr or '<empty>'}"
+        )
 
     responses: list[dict[str, object]] = []
     for line in (stdout or "").splitlines():
@@ -569,7 +633,11 @@ def check_nllb_worker_executable() -> None:
         responses.append(item)
 
     if len(responses) != 2:
-        raise RuntimeError(f"NLLB worker returned {len(responses)} protocol lines; expected exactly two.")
+        raise RuntimeError(
+            f"NLLB worker returned {len(responses)} protocol lines; expected exactly two.\n"
+            f"Received responses: {responses!r}\n"
+            f"Stderr: {stderr or '<empty>'}"
+        )
     native_check, shutdown = responses
     if (
         native_check.get("id") != 7319
@@ -716,8 +784,10 @@ def stage_package(version: str, wgcapture_available: bool) -> Path:
         "capture_backend": "WGCapture with MSS fallback" if wgcapture_available else "MSS fallback",
         "offline_translation_runtime": "CTranslate2 bundled",
         "ocr_runtime": "PaddlePaddle CPU + PaddleOCR bundled",
-        "model_weights_included": False,
-        "model_weights_policy": "OCR, Marian and NLLB model weights are downloaded or installed separately at runtime.",
+        "model_weights_included": {"ocr": True, "marian": False, "nllb": False},
+        "ocr_model_bundle": "PP-OCRv6 Tiny/Small/Medium detector + recognizer; local SHA-256 manifest verified",
+        "ocr_model_manifest_sha256": sha256_file(OCR_MODEL_DIR / "model_manifest.json"),
+        "model_weights_policy": "All six PP-OCRv6 assets are bundled. Marian and NLLB translation weights remain user-managed.",
         "project_license": "No project-level LICENSE file was present in the source package; public redistribution terms remain to be selected by the project owner.",
         "code_signed": False,
         "code_signing_note": "Unsigned Windows executable; signing requires a trusted code-signing certificate.",
@@ -751,8 +821,11 @@ def validate_staged_package(stage_dir: Path) -> None:
     missing = [name for name in required_files if not (stage_dir / name).is_file()]
     if missing:
         raise RuntimeError("The staged release is incomplete; missing: " + ", ".join(missing))
-    if not (stage_dir / "_internal").is_dir():
+    internal_dir = stage_dir / "_internal"
+    if not internal_dir.is_dir():
         raise RuntimeError("The staged release is missing the PyInstaller _internal runtime directory.")
+    from glass_translator.ocr.models import verify_model_manifest
+    verify_model_manifest(internal_dir / "models" / "ocr", verify_hashes=True)
     for exe_name in ("GlassTranslator.exe", "GlassTranslatorNLLBWorker.exe"):
         exe_size = (stage_dir / exe_name).stat().st_size
         if exe_size < 100_000:
@@ -809,6 +882,7 @@ def create_release_archive(version: str, stage_dir: Path) -> tuple[Path, Path]:
                 "GlassTranslator/GlassTranslatorNLLBWorker.exe",
                 "GlassTranslator/RELEASE_MANIFEST.sha256",
                 "GlassTranslator/BUILD_INFO.json",
+                "GlassTranslator/_internal/models/ocr/model_manifest.json",
             ):
                 if required_name not in names:
                     raise RuntimeError(f"Release ZIP is missing required file: {required_name}")
@@ -834,6 +908,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Fail if WGCapture cannot be installed; otherwise the MSS fallback is used.",
     )
+    parser.add_argument(
+        "--refresh-dependency-lock",
+        action="store_true",
+        help="Resolve the declared requirements again and replace the checked-in Windows lock.",
+    )
+    parser.add_argument(
+        "--refresh-ocr-models",
+        action="store_true",
+        help="Discard the verified PP-OCRv6 cache and download all six model assets again.",
+    )
     args = parser.parse_args(argv)
 
     global _LOG_HANDLE
@@ -849,9 +933,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             reset_previous_outputs()
             write_windows_version_resources(version)
 
-            wgcapture_available = install_dependencies(args.require_wgcapture)
+            wgcapture_available = install_dependencies(
+                args.require_wgcapture,
+                refresh_dependency_lock=args.refresh_dependency_lock,
+            )
             wgcapture_available = verify_imports(wgcapture_available, args.require_wgcapture)
             run_quality_gates(args.skip_tests)
+            prepare_ocr_model_bundle(refresh=args.refresh_ocr_models)
             run_pyinstaller()
             check_nllb_worker_executable()
 

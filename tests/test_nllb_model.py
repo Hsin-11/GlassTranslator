@@ -24,7 +24,16 @@ class NLLBModelTests(unittest.TestCase):
         self.assertEqual(spec.beam_size, 3)
         self.assertEqual(spec.max_decoding_length, 96)
         self.assertGreater(spec.estimated_total_bytes, 1_300_000_000)
-        self.assertIsNone(next(item.size for item in spec.files if item.name == "model.bin"))
+        quality_files = {item.name: item for item in spec.files}
+        self.assertIsNone(quality_files["model.bin"].size)
+        self.assertEqual(
+            quality_files["model.bin"].sha256,
+            "45f1c00ec0c4ffc7f0342e0b49524424674f28b1acdb5d5ff098f9af10498e6e",
+        )
+        self.assertEqual(
+            quality_files["tokenizer.json"].sha256,
+            "e316b82de11d0f951f370943b3c438311629547285129b0b81dadabd01bca665",
+        )
         self.assertNotEqual(nllb_model.get_model_dir("fast"), nllb_model.get_model_dir("quality"))
 
     def test_quality_install_marker_records_actual_model_bin_size(self):
@@ -46,6 +55,33 @@ class NLLBModelTests(unittest.TestCase):
                 self.assertTrue(model_is_installed(folder, profile="quality"))
                 marker["files"]["model.bin"]["size"] = 6
                 (folder / nllb_model.INSTALLED_MARKER).write_text(json.dumps(marker), encoding="utf-8")
+                self.assertFalse(model_is_installed(folder, profile="quality"))
+
+
+    def test_quality_install_rejects_weight_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            model_path = folder / "model.bin"
+            tokenizer_path = folder / "tokenizer.json"
+            model_path.write_bytes(b"model")
+            tokenizer_path.write_bytes(b"{}")
+            expected_model_hash = _sha256(model_path)
+            files = (
+                ModelFile("model.bin", None, expected_model_hash),
+                ModelFile("tokenizer.json", 2),
+            )
+            marker = {
+                "repo": "quality/repo",
+                "revision": "1" * 40,
+                "files": {"model.bin": {"size": 5}},
+            }
+            (folder / nllb_model.INSTALLED_MARKER).write_text(json.dumps(marker), encoding="utf-8")
+            with patch.object(
+                nllb_model, "_profile_manifest",
+                return_value=("quality/repo", "1" * 40, files, folder, 7),
+            ):
+                self.assertTrue(model_is_installed(folder, profile="quality"))
+                model_path.write_bytes(b"xxxxx")
                 self.assertFalse(model_is_installed(folder, profile="quality"))
 
     def test_file_validation_checks_size_and_sha256(self):

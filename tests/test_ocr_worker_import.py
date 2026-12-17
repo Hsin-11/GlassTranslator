@@ -3,6 +3,7 @@
 import sys
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 
@@ -43,14 +44,19 @@ class OCRWorkerImportTests(unittest.TestCase):
                 worker = object.__new__(OCRWorker)
                 worker.settings = {"ocr_cpu_threads": 6}
                 worker.status_changed = DummySignal()
+                detector_dir = Path("test-models/tiny/det")
+                recognizer_dir = Path("test-models/tiny/rec")
                 with patch.object(OCRWorker, "_select_device", return_value="cpu"), \
-                     patch("glass_translator.ocr.utils.os.cpu_count", return_value=8):
+                     patch("glass_translator.ocr.utils.os.cpu_count", return_value=8), \
+                     patch("glass_translator.ocr.models.resolve_profile_models", return_value=(detector_dir, recognizer_dir)):
                     _reader, device = worker._create_ocr("fast")
                 self.assertEqual(device, "cpu")
                 self.assertEqual(received.get("cpu_threads"), 6)
                 self.assertEqual(received.get("mkldnn_cache_capacity"), 10)
                 self.assertEqual(received.get("text_det_limit_side_len"), 736)
                 self.assertEqual(received.get("text_det_limit_type"), "max")
+                self.assertEqual(received.get("text_detection_model_dir"), str(detector_dir))
+                self.assertEqual(received.get("text_recognition_model_dir"), str(recognizer_dir))
             finally:
                 sys.modules.pop("glass_translator.ocr.worker", None)
 

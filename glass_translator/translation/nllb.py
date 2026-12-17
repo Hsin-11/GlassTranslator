@@ -36,13 +36,23 @@ class NLLBEngine:
     ) -> None:
         try:
             import ctranslate2
+        except Exception as exc:
+            missing = getattr(exc, "name", None)
+            detail = str(exc).strip() or repr(exc)
+            raise NLLBTranslationError(
+                "[NLLB_CT2_IMPORT] بارگذاری کتابخانه CTranslate2 ناموفق بود "
+                f"({missing + ': ' if missing else ''}{type(exc).__name__}: {detail}). "
+                "این خطا مربوط به Import کتابخانه یا DLLهای Native است؛ هنوز فایل مدل بررسی نشده است."
+            ) from exc
+
+        try:
             from tokenizers import Tokenizer
         except Exception as exc:
-            missing = getattr(exc, "name", "CTranslate2/tokenizers")
+            missing = getattr(exc, "name", None)
+            detail = str(exc).strip() or repr(exc)
             raise NLLBTranslationError(
-                f"وابستگی موتور NLLB نصب یا بارگذاری نشد ({missing}). "
-                "scripts\\install_nllb_engine.bat را اجرا کن. در ویندوز، نصب "
-                "Microsoft Visual C++ 2015–2022 Redistributable نسخه x64 نیز لازم است."
+                "[NLLB_TOKENIZERS_IMPORT] بارگذاری کتابخانه Tokenizers ناموفق بود "
+                f"({missing + ': ' if missing else ''}{type(exc).__name__}: {detail})."
             ) from exc
 
         self.profile = str(profile or "fast").strip().lower()
@@ -65,8 +75,20 @@ class NLLBEngine:
 
         self.folder = folder
         self.cpu_threads = max(1, min(4, int(cpu_threads)))
+        tokenizer_path = folder / "tokenizer.json"
+
+        # Keep Tokenizer and CTranslate2 initialization separate. The previous
+        # shared try/except made a tokenizer parse error indistinguishable from a
+        # model-format, native-DLL, or memory failure in Translator construction.
         try:
-            self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
+            self.tokenizer = Tokenizer.from_file(str(tokenizer_path))
+        except Exception as exc:
+            raise NLLBTranslationError(
+                "[NLLB_TOKENIZER_LOAD] بارگذاری فایل Tokenizer ناموفق بود "
+                f"({type(exc).__name__}: {exc}). مسیر: {tokenizer_path}"
+            ) from exc
+
+        try:
             self.translator = ctranslate2.Translator(
                 str(folder),
                 device="cpu",
@@ -75,9 +97,14 @@ class NLLBEngine:
                 intra_threads=self.cpu_threads,
             )
         except Exception as exc:
+            detail = str(exc).strip() or repr(exc)
+            memory_hint = ""
+            if any(term in detail.lower() for term in ("memory", "bad_alloc", "allocate", "out of memory")):
+                memory_hint = " احتمال کمبود حافظه RAM یا حافظه مجازی وجود دارد."
             raise NLLBTranslationError(
-                f"بارگذاری NLLB/CTranslate2 ناموفق بود: {exc}. "
-                "اگر خطای DLL دیدی، Visual C++ Redistributable x64 را نصب کن."
+                "[NLLB_CT2_MODEL_LOAD] بارگذاری وزن‌ها و ساخت Translator در CTranslate2 ناموفق بود "
+                f"({type(exc).__name__}: {detail}). پروفایل: {self.profile}؛ مسیر مدل: {folder}."
+                f"{memory_hint}"
             ) from exc
         self._lock = threading.Lock()
 
@@ -138,7 +165,10 @@ class NLLBEngine:
             try:
                 outputs = self._translate_sentences(sentences)
             except Exception as exc:
-                raise NLLBTranslationError(f"ترجمه با NLLB ناموفق بود: {exc}") from exc
+                raise NLLBTranslationError(
+                    "[NLLB_INFERENCE] اجرای ترجمه با مدل بارگذاری‌شده ناموفق بود "
+                    f"({type(exc).__name__}: {exc}). پروفایل: {self.profile}؛ مسیر مدل: {self.folder}"
+                ) from exc
         result = " ".join(part for part in outputs if part).strip()
         if not result:
             raise NLLBTranslationError("NLLB ترجمه خالی برگرداند؛ دوباره تلاش کن.")

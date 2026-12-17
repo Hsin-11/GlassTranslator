@@ -30,6 +30,7 @@ jobs:
             requirements-nllb.txt
             requirements-build-windows.txt
             requirements-wgcapture.txt
+            packaging/requirements-windows.lock.txt
 
       - name: Build release package
         shell: cmd
@@ -46,6 +47,7 @@ jobs:
             release/GlassTranslator-Windows-x64-v*.zip
             release/GlassTranslator-Windows-x64-v*.zip.sha256
             release/BUILD_ENVIRONMENT.lock.txt
+            packaging/requirements-windows.lock.txt
             release/build.log
           if-no-files-found: warn
           retention-days: 30

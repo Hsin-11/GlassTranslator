@@ -4,7 +4,7 @@
 from importlib.util import find_spec
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, copy_metadata
+from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs, copy_metadata
 
 # This spec lives in <project>/packaging/, not beside main.py.
 ROOT = Path(SPECPATH).resolve().parent
@@ -14,14 +14,22 @@ ICON = ASSETS / "glass_translator.ico"
 VERSION_FILE = ROOT / "VERSION"
 MAIN_VERSION_INFO = ROOT / "release" / "metadata" / "glass_translator_version_info.txt"
 WORKER_VERSION_INFO = ROOT / "release" / "metadata" / "nllb_worker_version_info.txt"
+OCR_MODEL_DIR = ROOT / "build" / "ocr-models"
+OCR_MODEL_MANIFEST = OCR_MODEL_DIR / "model_manifest.json"
 
-for required_path in (ENTRY, ICON, VERSION_FILE, MAIN_VERSION_INFO, WORKER_VERSION_INFO):
+for required_path in (ENTRY, ICON, VERSION_FILE, MAIN_VERSION_INFO, WORKER_VERSION_INFO, OCR_MODEL_MANIFEST):
     if not required_path.is_file():
         raise FileNotFoundError(f"Required release input is missing: {required_path}")
 
 # PyInstaller 6 onedir layout places collected resources under _internal;
 # sys._MEIPASS therefore resolves this assets/ and VERSION/ data correctly.
-datas = [(str(ASSETS), "assets"), (str(VERSION_FILE), ".")]
+datas = [
+    (str(ASSETS), "assets"),
+    (str(VERSION_FILE), "."),
+    # All three PP-OCRv6 profiles and their signed-by-hash manifest live inside
+    # the frozen resource tree. OCR runtime resolves only these local paths.
+    (str(OCR_MODEL_DIR), "models/ocr"),
+]
 binaries = []
 hiddenimports = [
     "PySide6.QtCore",
@@ -39,6 +47,7 @@ hiddenimports = [
     "mss",
     "mss.windows",
     "requests",
+    "yaml",
     "onnxruntime",
     "tokenizers",
     "googletrans",
@@ -56,6 +65,7 @@ hiddenimports = [
     "glass_translator.core.overlay_geometry",
     "glass_translator.core.window_tracking",
     "glass_translator.ocr.worker",
+    "glass_translator.ocr.models",
     "glass_translator.ocr.utils",
     "glass_translator.translation.router",
     "glass_translator.translation.marian",
@@ -72,6 +82,7 @@ hiddenimports = [
 # package data that static analysis cannot reliably discover. They are required
 # for a full-featured release, so collection failure must fail the build.
 required_collections = (
+    "PySide6",
     "paddleocr",
     "paddlex",
     "paddle",
@@ -81,6 +92,7 @@ required_collections = (
     "onnxruntime",
     "tokenizers",
     "googletrans",
+    "yaml",
     "httpx",
     "ctranslate2",
     # PaddleX 3.8 OCR-core packages are runtime dependencies of PaddleOCR 3.8.
@@ -99,6 +111,7 @@ METADATA_DISTRIBUTION_NAMES = {
     "paddle": "paddlepaddle",
     "cv2": "opencv-contrib-python",
     "bidi": "python-bidi",
+    "yaml": "PyYAML",
 }
 OCR_CORE_DISTRIBUTIONS = (
     "imagesize",
@@ -110,7 +123,12 @@ OCR_CORE_DISTRIBUTIONS = (
 )
 
 for package_name in required_collections:
-    package_datas, package_binaries, package_hiddenimports = collect_all(package_name)
+    try:
+        package_datas, package_binaries, package_hiddenimports = collect_all(package_name)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Required PyInstaller collection failed for package: {package_name}"
+        ) from exc
     # Paddle ships C/C++ development headers under paddle/include. They are
     # build-time SDK files, not Python runtime assets; bundling them bloats the
     # onedir package and creates Windows MAX_PATH failures during staging.
@@ -136,11 +154,28 @@ for package_name in required_collections:
             datas.extend(copy_metadata(metadata_name, recursive=True))
         else:
             datas.extend(copy_metadata(metadata_name))
-    except Exception:
+    except Exception as exc:
         # Non-critical metadata for optional imports may be absent. OCR-core
         # metadata is collected strictly below and may not be skipped.
         if package_name in {"paddleocr", "paddlex", "paddle"}:
-            raise
+            raise RuntimeError(
+                f"Required distribution metadata collection failed for: {metadata_name}"
+            ) from exc
+        print(
+            f"[WARNING] Optional distribution metadata collection failed "
+            f"for {metadata_name}: {exc}"
+        )
+
+# A second explicit native-library pass protects packages whose DLLs are loaded
+# dynamically rather than through ordinary Python imports. The dedupe pass below
+# removes entries also returned by collect_all().
+for package_name in ("PySide6", "paddle", "cv2", "onnxruntime", "ctranslate2", "shapely"):
+    try:
+        binaries.extend(collect_dynamic_libs(package_name))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Required native DLL collection failed for package: {package_name}"
+        ) from exc
 
 # PyInstaller's recursive metadata resolver does not reliably include
 # dependencies activated only by an optional extra marker (extra == ocr-core).
@@ -148,18 +183,34 @@ for package_name in required_collections:
 # these distributions, so include every one explicitly and fail the build if
 # any metadata is missing.
 for distribution_name in OCR_CORE_DISTRIBUTIONS:
-    datas.extend(copy_metadata(distribution_name))
+    try:
+        datas.extend(copy_metadata(distribution_name))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Required PaddleX OCR-core metadata collection failed for: {distribution_name}"
+        ) from exc
 
 wgcapture_available = find_spec("wgcapture") is not None
 if wgcapture_available:
-    package_datas, package_binaries, package_hiddenimports = collect_all("wgcapture")
-    datas.extend(package_datas)
-    binaries.extend(package_binaries)
-    hiddenimports.extend(package_hiddenimports)
     try:
-        datas.extend(copy_metadata("wgcapture"))
-    except Exception:
-        pass
+        package_datas, package_binaries, package_hiddenimports = collect_all("wgcapture")
+        datas.extend(package_datas)
+        binaries.extend(package_binaries)
+        hiddenimports.extend(package_hiddenimports)
+
+        try:
+            datas.extend(copy_metadata("wgcapture"))
+        except Exception as exc:
+            print(f"[WARNING] Optional WGCapture metadata collection failed: {exc}")
+
+        print("[OK] Optional WGCapture package collection completed.")
+    except Exception as exc:
+        # WGCapture is optional. Keep the build alive so the frozen capture
+        # smoke test can trigger the existing clean MSS-only rebuild path.
+        print(
+            "[WARNING] Optional WGCapture collection failed; "
+            f"the frozen capture check will decide whether to rebuild with MSS: {exc}"
+        )
 
 
 def dedupe_pairs(items):

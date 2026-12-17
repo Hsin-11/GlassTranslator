@@ -60,10 +60,22 @@ def _check_qt() -> None:
 
 
 def _check_ocr() -> None:
+    """Check native OCR imports, then run all three real models with networking blocked."""
+    import socket
+
+    import cv2
+    import numpy as np
     import paddle
     import paddlex  # noqa: F401
-    from paddleocr import PaddleOCR  # noqa: F401
+    from paddleocr import PaddleOCR
     from paddlex.utils.deps import EXTRAS, is_dep_available
+
+    from glass_translator.ocr.models import (
+        PROFILE_TIERS,
+        resolve_profile_models,
+        verify_model_manifest,
+    )
+    from glass_translator.ocr.utils import detection_limit_for_profile
 
     if not hasattr(paddle, "__version__"):
         raise RuntimeError("PaddlePaddle imported but did not expose its version.")
@@ -79,10 +91,67 @@ def _check_ocr() -> None:
             "Frozen PaddleX OCR-core distribution metadata is missing: " + ", ".join(missing)
         )
 
-    # Verify the Python packages and native extension modules are also present,
-    # not just their .dist-info metadata.
+    # Verify Python packages and native extension modules, not just .dist-info.
     for module_name in ("imagesize", "cv2", "pyclipper", "pypdfium2", "bidi", "shapely"):
         importlib.import_module(module_name)
+
+    manifest = verify_model_manifest(verify_hashes=True)
+    if set(manifest.get("profiles", {})) != {"tiny", "small", "medium"}:
+        raise RuntimeError("The frozen package does not contain all three PP-OCRv6 profiles.")
+
+    # Socket-level blocking makes this a meaningful offline test: if PaddleOCR
+    # silently falls back to its model downloader, the check fails immediately.
+    original_connect = socket.socket.connect
+    original_connect_ex = socket.socket.connect_ex
+    original_create_connection = socket.create_connection
+
+    def reject_network(*_args, **_kwargs):
+        raise RuntimeError("Network access was attempted during the offline OCR package check.")
+
+    socket.socket.connect = reject_network
+    socket.socket.connect_ex = reject_network
+    socket.create_connection = reject_network
+    try:
+        sample = np.full((240, 720, 3), 255, dtype=np.uint8)
+        cv2.putText(
+            sample,
+            "GLASS TRANSLATOR 123",
+            (24, 132),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.25,
+            (0, 0, 0),
+            3,
+            cv2.LINE_AA,
+        )
+
+        for profile, tier in PROFILE_TIERS.items():
+            detector_dir, recognizer_dir = resolve_profile_models(profile)
+            options = {
+                "lang": "en",
+                "ocr_version": "PP-OCRv6",
+                "text_detection_model_name": f"PP-OCRv6_{tier}_det",
+                "text_detection_model_dir": str(detector_dir),
+                "text_recognition_model_name": f"PP-OCRv6_{tier}_rec",
+                "text_recognition_model_dir": str(recognizer_dir),
+                "use_doc_orientation_classify": False,
+                "use_doc_unwarping": False,
+                "use_textline_orientation": False,
+                "device": "cpu",
+                "cpu_threads": 2,
+                "enable_mkldnn": True,
+                "text_det_limit_side_len": detection_limit_for_profile(profile),
+                "text_det_limit_type": "max",
+            }
+            pipeline = PaddleOCR(**options)
+            results = list(pipeline.predict(input=sample))
+            if not results:
+                raise RuntimeError(f"PP-OCRv6 {tier} returned no prediction result for the smoke image.")
+            print(f"[OCR offline smoke] PP-OCRv6 {tier}: local model load and inference passed.")
+            del pipeline, results
+    finally:
+        socket.socket.connect = original_connect
+        socket.socket.connect_ex = original_connect_ex
+        socket.create_connection = original_create_connection
 
 
 def _check_nllb() -> None:

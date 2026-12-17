@@ -22,6 +22,20 @@ if not exist "release\staging\GlassTranslator\_internal" (
   exit /b 1
 )
 
+if not exist "release\staging\GlassTranslator\_internal\models\ocr\model_manifest.json" (
+  echo [ERROR] The bundled PP-OCRv6 model manifest is missing.
+  echo The installer must contain Tiny, Small and Medium detector/recognizer models.
+  if not defined CI pause
+  exit /b 1
+)
+
+if not exist "release\staging\GlassTranslator\BUILD_ENVIRONMENT.lock.txt" (
+  echo [ERROR] BUILD_ENVIRONMENT.lock.txt is missing from the validated staging directory.
+  echo Re-run packaging\build_windows.bat before creating the installer.
+  if not defined CI pause
+  exit /b 1
+)
+
 for /f "usebackq delims=" %%V in ("VERSION") do set "APP_VERSION=%%V"
 set "ISCC_EXE="
 where ISCC.exe >nul 2>nul

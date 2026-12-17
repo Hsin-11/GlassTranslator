@@ -22,7 +22,7 @@ Glass Translator 0.4.30 — محتوای بسته سورس و استاندارد
 
 Runtimeهای PaddlePaddle CPU، PaddleOCR، ONNX Runtime و CTranslate2 در نسخه کامل انتشار همراه EXE بسته‌بندی می‌شوند. WGCapture اختیاری است و در صورت نبودن، MSS fallback استفاده می‌شود.
 
-وزن مدل‌های OCR، Marian و NLLB داخل EXE/ZIP نیستند و جداگانه در اولین نیاز دریافت می‌شوند. وزن‌های NLLB تحت مجوز CC-BY-NC-4.0 و فقط برای استفاده غیرتجاری هستند.
+فایل‌های وزن مدل OCR در ZIP سورس نگهداری نمی‌شوند؛ Build ویندوزی شش جزء رسمی PP-OCRv6 مربوط به Tiny، Small و Medium را از Revisionهای ثابت دریافت و پس از کنترل اندازه و SHA-256 در بسته انتشار، داخل `_internal\models\ocr` قرار می‌دهد. بنابراین ZIP انتشار Windows x64 شامل مدل‌های OCR است و اجرای OCR پس از نصب به دانلود مدل نیاز ندارد. وزن‌های Marian و NLLB جداگانه مدیریت می‌شوند؛ وزن‌های NLLB تحت مجوز CC-BY-NC-4.0 و فقط برای استفاده غیرتجاری هستند.
 
 
 فایل اجرایی GlassTranslatorNLLBWorker.exe برای اجرای مستقل و امن پردازش NLLB در ویندوز همراه بسته قرار می‌گیرد.

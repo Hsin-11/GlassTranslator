@@ -45,6 +45,14 @@ class PackagingContractsTests(unittest.TestCase):
         self.assertIn('"ctranslate2": "ctranslate2"', build_script)
         self.assertIn('"nllb"', build_script)
 
+    def test_nllb_source_installer_verifies_imports_and_has_no_broken_log_command(self) -> None:
+        installer = (ROOT / "scripts" / "install_nllb_engine.bat").read_text(encoding="utf-8")
+        self.assertIn("import ctranslate2, tokenizers", installer)
+        self.assertIn("goto runtime_failed", installer)
+        self.assertIn("NOTE: This script configures the source .venv only", installer)
+        self.assertNotRegex(installer, r"(?m)^llb_worker\.log")
+        self.assertIn(r"logs\nllb_worker.log", installer)
+
     def test_wgcapture_is_optional_and_mss_fallback_is_recorded(self) -> None:
         build_script = (ROOT / "packaging" / "build.py").read_text(encoding="utf-8")
         self.assertIn("MSS capture fallback", build_script)
@@ -159,6 +167,24 @@ class PackagingContractsTests(unittest.TestCase):
         self.assertIn('release\\staging\\GlassTranslator\\GlassTranslator.exe', installer)
         self.assertIn('release\\staging\\GlassTranslator\\*', iss)
 
+    def test_installer_keeps_build_environment_lock(self) -> None:
+        installer_bat = (ROOT / "packaging" / "build_installer.bat").read_text(encoding="utf-8")
+        iss = (ROOT / "packaging" / "installer" / "GlassTranslator.iss").read_text(encoding="utf-8")
+        self.assertIn('BUILD_ENVIRONMENT.lock.txt', installer_bat)
+        self.assertIn('Excludes: "Run_Portable.bat"', iss)
+        self.assertNotIn('BUILD_ENVIRONMENT.lock.txt', iss.split('Excludes:', 1)[1].split('; Flags:', 1)[0])
+
+    def test_spec_reports_required_collection_failures_and_tolerates_optional_wgcapture(self) -> None:
+        spec = (ROOT / "packaging" / "GlassTranslator.spec").read_text(encoding="utf-8")
+        self.assertIn('Required PyInstaller collection failed for package:', spec)
+        self.assertIn('Required PaddleX OCR-core metadata collection failed for:', spec)
+        self.assertIn('Optional WGCapture collection failed', spec)
+
+    def test_nllb_worker_failure_includes_process_diagnostics(self) -> None:
+        build_script = (ROOT / "packaging" / "build.py").read_text(encoding="utf-8")
+        self.assertIn(r'Stdout:\n{stdout or', build_script)
+        self.assertIn(r'Stderr:\n{stderr or', build_script)
+
     def test_paddle_cpu_pin_is_constrained_during_dependency_resolution(self) -> None:
         build_script = (ROOT / "packaging" / "build.py").read_text(encoding="utf-8")
         self.assertIn('"-c",', build_script)
@@ -200,6 +226,7 @@ class PackagingContractsTests(unittest.TestCase):
         installer = (ROOT / "packaging" / "build_installer.bat").read_text(encoding="utf-8")
         self.assertIn('GlassTranslatorNLLBWorker.exe', installer)
         self.assertIn('release\\staging\\GlassTranslator\\_internal', installer)
+        self.assertIn('model_manifest.json', installer)
 
     def test_zip_is_published_only_after_integrity_validation(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -210,6 +237,9 @@ class PackagingContractsTests(unittest.TestCase):
             (stage_dir / "GlassTranslator.exe").write_bytes(b"main executable")
             (stage_dir / "GlassTranslatorNLLBWorker.exe").write_bytes(b"worker executable")
             (stage_dir / "BUILD_INFO.json").write_text("{}\n", encoding="utf-8")
+            model_manifest = stage_dir / "_internal" / "models" / "ocr" / "model_manifest.json"
+            model_manifest.parent.mkdir(parents=True)
+            model_manifest.write_text('{"schema_version":1,"profiles":{}}\n', encoding="utf-8")
             BUILD_MODULE._write_file_manifest(stage_dir)
             original_release_dir = BUILD_MODULE.RELEASE_DIR
             try:
@@ -243,6 +273,14 @@ class PackagingContractsTests(unittest.TestCase):
         self.assertIn("windows-2022", workflow)
         self.assertIn("packaging\\build_windows.bat", workflow)
         self.assertIn("actions/upload-artifact@v4", workflow)
+
+    def test_yaml_parser_is_explicitly_installed_and_collected_for_release(self) -> None:
+        requirements = (ROOT / "requirements-build-windows.txt").read_text(encoding="utf-8")
+        spec = (ROOT / "packaging" / "GlassTranslator.spec").read_text(encoding="utf-8")
+        self.assertIn("PyYAML>=6.0,<7", requirements)
+        self.assertIn('"yaml"', spec)
+        self.assertIn('"yaml": "PyYAML"', spec)
+
 
 
 if __name__ == "__main__":

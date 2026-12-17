@@ -81,6 +81,37 @@ class OfflineNLLBTests(unittest.TestCase):
         self.assertEqual(options["beam_size"], 3)
         self.assertEqual(options["max_decoding_length"], 96)
 
+
+    def test_tokenizer_load_failure_is_reported_separately(self):
+        class BrokenTokenizer:
+            @classmethod
+            def from_file(cls, _path):
+                raise ValueError("invalid tokenizer JSON")
+
+        self.tokenizers_module.Tokenizer = BrokenTokenizer
+        with self.assertRaisesRegex(offline_nllb.NLLBTranslationError, r"NLLB_TOKENIZER_LOAD.*invalid tokenizer JSON"):
+            NLLBEngine(self.folder, cpu_threads=1)
+
+    def test_ctranslate2_model_load_failure_is_reported_separately(self):
+        class BrokenTranslator:
+            def __init__(self, _model_dir, **_kwargs):
+                raise RuntimeError("not enough memory to allocate model weights")
+
+        self.ct2_module.Translator = BrokenTranslator
+        with self.assertRaisesRegex(offline_nllb.NLLBTranslationError, r"NLLB_CT2_MODEL_LOAD.*not enough memory") as caught:
+            NLLBEngine(self.folder, cpu_threads=1, profile="quality")
+        self.assertIn("کمبود حافظه RAM", str(caught.exception))
+
+    def test_inference_failure_is_reported_separately(self):
+        class BrokenInferenceTranslator(FakeTranslator):
+            def translate_batch(self, _source, **_kwargs):
+                raise RuntimeError("inference kernel failed")
+
+        self.ct2_module.Translator = BrokenInferenceTranslator
+        engine = NLLBEngine(self.folder, cpu_threads=1, profile="quality")
+        with self.assertRaisesRegex(offline_nllb.NLLBTranslationError, r"NLLB_INFERENCE.*inference kernel failed"):
+            engine.translate("This should fail during inference")
+
     def test_engine_normalizes_arabic_yah_and_kaf(self):
         engine = NLLBEngine(self.folder, cpu_threads=1)
 
