@@ -66,6 +66,19 @@ class PackagingContractsTests(unittest.TestCase):
         self.assertIn('set "GLASSTRANSLATOR_PORTABLE=1"', launcher)
         self.assertIn('/D "%APP_DIR%"', launcher)
 
+    def test_source_setup_prepares_the_local_ocr_model_bundle(self) -> None:
+        setup = (ROOT / "scripts" / "setup_windows.bat").read_text(encoding="utf-8")
+        model_script = ROOT / "packaging" / "prepare_ocr_models.py"
+        runtime_models = (ROOT / "glass_translator" / "ocr" / "models.py").read_text(encoding="utf-8")
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        self.assertTrue(model_script.is_file())
+        self.assertIn(r"packaging\prepare_ocr_models.py", setup)
+        self.assertIn("if errorlevel 1 goto failed", setup)
+        self.assertIn(r"build\ocr-models", setup)
+        self.assertIn('return project_root / "build" / "ocr-models"', runtime_models)
+        self.assertIn("PyYAML>=6.0,<7", requirements)
+        self.assertNotIn("downloaded on first OCR start", setup)
+
     def test_build_script_help_does_not_require_windows_runtime_packages(self) -> None:
         result = subprocess.run(
             [sys.executable, str(ROOT / "packaging" / "build.py"), "--help"],
@@ -166,6 +179,20 @@ class PackagingContractsTests(unittest.TestCase):
         iss = (ROOT / "packaging" / "installer" / "GlassTranslator.iss").read_text(encoding="utf-8")
         self.assertIn('release\\staging\\GlassTranslator\\GlassTranslator.exe', installer)
         self.assertIn('release\\staging\\GlassTranslator\\*', iss)
+
+    def test_installer_prepares_official_signed_vc_runtime_before_compilation(self) -> None:
+        installer = (ROOT / "packaging" / "build_installer.bat").read_text(encoding="utf-8")
+        iss = (ROOT / "packaging" / "installer" / "GlassTranslator.iss").read_text(encoding="utf-8")
+        helper = (ROOT / "scripts" / "prepare_vcredist.ps1").read_text(encoding="utf-8")
+        self.assertIn(r"%PROJECT_ROOT%\installer\prerequisites\vc_redist.x64.exe", installer)
+        self.assertIn(r"scripts\prepare_vcredist.ps1", installer)
+        self.assertIn("if errorlevel 1 goto failed", installer)
+        self.assertIn("https://aka.ms/vc14/vc_redist.x64.exe", helper)
+        self.assertIn("Get-AuthenticodeSignature", helper)
+        self.assertIn("SignatureStatus]::Valid", helper)
+        self.assertIn("Microsoft Corporation", helper)
+        self.assertIn(r'"\installer\prerequisites\vc_redist.x64.exe"', iss)
+        self.assertIn("ExtractTemporaryFile('vc_redist.x64.exe')", iss)
 
     def test_installer_keeps_build_environment_lock(self) -> None:
         installer_bat = (ROOT / "packaging" / "build_installer.bat").read_text(encoding="utf-8")

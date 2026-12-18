@@ -6,8 +6,55 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import requests
+
 import glass_translator.translation.nllb_model as nllb_model
-from glass_translator.translation.nllb_model import ModelFile, _file_is_valid, _sha256, model_is_installed
+from glass_translator.translation.nllb_model import (
+    ModelFile,
+    _download_one,
+    _file_is_valid,
+    _sha256,
+    model_is_installed,
+)
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, content: bytes = b"", headers: dict[str, str] | None = None):
+        self.status_code = status_code
+        self.content = content
+        self.headers = headers or {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return False
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size: int = 1024 * 1024):
+        if self.content:
+            yield self.content
+
+
+class _FakeSession:
+    def __init__(self, responses: list[_FakeResponse]):
+        self.responses = list(responses)
+        self.calls: list[dict[str, object]] = []
+
+    def get(self, url: str, **kwargs):
+        self.calls.append({"url": url, **kwargs})
+        if not self.responses:
+            raise AssertionError("Unexpected HTTP request")
+        return self.responses.pop(0)
+
+
+def _sha256_from_bytes(payload: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(payload).hexdigest()
 
 
 class NLLBModelTests(unittest.TestCase):
@@ -112,6 +159,48 @@ class NLLBModelTests(unittest.TestCase):
                 marker["revision"] = "0" * 40
                 (folder / nllb_model.INSTALLED_MARKER).write_text(json.dumps(marker), encoding="utf-8")
                 self.assertFalse(model_is_installed(folder))
+
+    def test_downloader_promotes_complete_valid_partial_file_without_network(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            payload = b"complete-model-content"
+            item = ModelFile("model.bin", None, _sha256_from_bytes(payload))
+            partial = folder / "model.bin.part"
+            partial.write_bytes(payload)
+            session = _FakeSession([])
+
+            result = _download_one(
+                item, folder, session, 0, len(payload), None, None, "repo", "revision"
+            )
+
+            self.assertEqual(result, len(payload))
+            self.assertEqual((folder / "model.bin").read_bytes(), payload)
+            self.assertFalse(partial.exists())
+            self.assertEqual(session.calls, [])
+
+    def test_downloader_discards_rejected_range_and_restarts_from_zero(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            payload = b"fresh-model-content"
+            item = ModelFile("model.bin", len(payload), _sha256_from_bytes(payload))
+            partial = folder / "model.bin.part"
+            partial.write_bytes(b"old-partial")
+            session = _FakeSession([
+                _FakeResponse(416),
+                _FakeResponse(200, payload, {"Content-Length": str(len(payload))}),
+            ])
+
+            result = _download_one(
+                item, folder, session, 0, len(payload), None, None, "repo", "revision"
+            )
+
+            self.assertEqual(result, len(payload))
+            self.assertEqual((folder / "model.bin").read_bytes(), payload)
+            self.assertFalse(partial.exists())
+            self.assertEqual(len(session.calls), 2)
+            self.assertIn("Range", session.calls[0]["headers"])
+            self.assertNotIn("Range", session.calls[1]["headers"])
+
 
 
 if __name__ == "__main__":

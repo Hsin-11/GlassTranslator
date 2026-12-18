@@ -7,14 +7,14 @@
 3. فایل `Run_Portable.bat` را اجرا کن.
 4. برای نگهداری داده‌ها کنار برنامه، همیشه از همین لانچر استفاده کن؛ تنظیمات و تاریخچه در `data/` ذخیره می‌شوند.
 
-در اجرای مستقیم `GlassTranslator.exe`، داده‌ها در `%APPDATA%\\GlassTranslator` ذخیره می‌شوند. کل پوشه برنامه شامل EXE و `_internal` باید کنار هم بماند.
+در اجرای مستقیم `GlassTranslator.exe`، داده‌ها در `%APPDATA%\GlassTranslator` ذخیره می‌شوند. کل پوشه برنامه شامل EXE و `_internal` باید کنار هم بماند.
 
 ## اجرای نسخه سورس
 
 1. Windows 10/11 x64 و Python 3.11 x64 را نصب کن.
-2. `scripts\\setup_windows.bat` را اجرا کن.
-3. سپس `scripts\\run_windows.bat` را اجرا کن.
-4. برای اجرای موتور NLLB از سورس، `scripts\\install_nllb_engine.bat` را هم اجرا کن.
+2. `scripts\setup_windows.bat` را اجرا کن؛ اسکریپت پس از نصب Runtime، هر شش جزء مدل‌های OCR Tiny/Small/Medium را دریافت و اعتبارسنجی می‌کند. این دریافت اولیه به اینترنت و فضای دیسک کافی نیاز دارد.
+3. پس از پایان موفق آماده‌سازی مدل OCR، `scripts\run_windows.bat` را اجرا کن.
+4. برای اجرای موتور NLLB از سورس، `scripts\install_nllb_engine.bat` را هم اجرا کن؛ وزن NLLB جداگانه از تنظیمات دریافت می‌شود.
 
 در بسته Portable کامل، Runtime موتور CTranslate2 و فایل اجرایی مستقل Worker همراه برنامه است و نیازی به نصب Python یا CTranslate2 روی سیستم مقصد نیست.
 
@@ -40,13 +40,13 @@
 برای ساخت نسخه اجرایی از سورس، Windows 10/11 x64 و CPython 3.11 x64 لازم است. تنها ورودی Build این است:
 
 ```bat
-packaging\\build_windows.bat
+packaging\build_windows.bat
 ```
 
-گزارش در `release\\build.log` و ZIP نسخه‌دار همراه SHA-256 در پوشه `release` تولید می‌شود. ساخت Installer اختیاری:
+گزارش در `release\build.log` و ZIP نسخه‌دار همراه SHA-256 در پوشه `release` تولید می‌شود. ساخت Installer اختیاری:
 
 ```bat
-packaging\\build_installer.bat
+packaging\build_installer.bat
 ```
 
 راهنمای کامل در `docs/README_BUILD_EXE_FA.md` و استاندارد انتشار در `docs/RELEASE_STANDARD_FA.md` قرار دارد.

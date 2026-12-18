@@ -30,7 +30,6 @@ jobs:
             requirements-nllb.txt
             requirements-build-windows.txt
             requirements-wgcapture.txt
-            packaging/requirements-windows.lock.txt
 
       - name: Build release package
         shell: cmd

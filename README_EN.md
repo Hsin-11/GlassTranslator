@@ -2,19 +2,15 @@
 
 ## Version 0.4.30
 
-- Replaced the Control Center `GT` text mark with the existing `assets/glass_translator.ico` application icon.
-- Added source and PyInstaller resource-path resolution with PNG/text fallbacks.
-
-- Rebuilt the settings window as a control hub with an overview dashboard and quick navigation.
-- Replaced the long translation-engine form with six engine cards and a focused settings page for each engine.
-- Moved less-frequently used OCR scheduling, CPU-thread, and diagnostic controls into a dedicated Advanced page.
-- Added overview cards for the active engine, OCR profile, theme, and primary shortcuts.
-- Added theme-aware engine cards, active-engine states, and dashboard icon recoloring.
-- Preserved existing settings keys, save behavior, engine test signals, model-download signals, and application package paths.
+- Standardized the Windows x64 build pipeline and its dependency, test, and frozen-runtime gates.
+- Added a separate console-subsystem NLLB worker and JSONL protocol validation.
+- Added distinct frozen smoke checks for the base runtime, Qt, PaddleOCR, and CTranslate2.
+- Added a versioned Portable ZIP, SHA-256 checksum, complete file manifest, and build-environment lock export.
+- Bundled OCR model assets while keeping Marian and NLLB translation weights as separate downloads.
 
 A Windows 10/11 desktop subtitle translator built with Python and PySide6. It captures a selected screen or game region, recognizes text, translates recognized dialogue, and displays the result in a floating caption panel or as an in-place overlay.
 
-**Current version:** `0.4.30`. The Windows release is built as a validated PyInstaller onedir package; model weights remain separate downloads.
+**Current version:** `0.4.30`. The Windows release is built as a validated PyInstaller onedir package. OCR model assets are bundled; Marian and NLLB translation weights remain separate downloads.
 
 ## Features
 
@@ -34,11 +30,13 @@ A Windows 10/11 desktop subtitle translator built with Python and PySide6. It ca
 4. Run `scripts\run_windows.bat`.
 
 ```powershell
-git clone YOUR_PUBLIC_REPOSITORY_URL
+git clone https://github.com/Hsin-11/GlassTranslator.git
 cd GlassTranslator
 scripts\setup_windows.bat
 scripts\run_windows.bat
 ```
+
+For a source installation, Setup downloads and verifies all six PP-OCRv6 model artifacts for the Tiny, Small, and Medium profiles. Internet access and sufficient disk space are required for this initial preparation. Marian and NLLB translation weights remain separate downloads.
 
 See [the Persian guide](docs/README_FA.md) and [quick-start guide](docs/START_HERE_FA.md) for additional setup details.
 
@@ -93,7 +91,6 @@ When “Keep last translation after stop” is enabled, pressing Stop freezes th
 Persian-dominant labels and log entries align right; English-dominant entries align left. History keeps the source text at left and the Persian translation at right. Search inputs and the LM Studio system prompt adapt their direction to the text being typed.
 
 
-## Version 0.4.29
-- Corrected the Control Center physical RTL order: brand mark and navigation rail are on the right.
-- Reduced capture-producer overhead on low-core CPUs using adaptive sampling. OCR inference latency still depends on hardware and inference backend.
-- See `docs/releases/RELEASE_NOTES_v0.4.27.md`.
+## Version 0.4.30 release details
+
+See [`docs/releases/RELEASE_NOTES_v0.4.30.md`](docs/releases/RELEASE_NOTES_v0.4.30.md) for the verified release-pipeline changes and validation scope.

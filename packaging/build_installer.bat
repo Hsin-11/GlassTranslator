@@ -50,6 +50,20 @@ if not defined ISCC_EXE (
   exit /b 1
 )
 
+rem CTranslate2 requires the Microsoft Visual C++ runtime on Windows.
+rem Prepare the official, Authenticode-verified x64 redistributable before compiling
+rem the installer, because the Inno Setup script embeds it as a prerequisite.
+set "VC_REDIST_PATH=%PROJECT_ROOT%\installer\prerequisites\vc_redist.x64.exe"
+echo.
+echo [INFO] Preparing the official Microsoft Visual C++ x64 Redistributable...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PROJECT_ROOT%\scripts\prepare_vcredist.ps1" -DestinationPath "%VC_REDIST_PATH%"
+if errorlevel 1 goto failed
+if not exist "%VC_REDIST_PATH%" (
+  echo [ERROR] The verified Visual C++ Redistributable was not created.
+  if not defined CI pause
+  exit /b 1
+)
+
 "%ISCC_EXE%" /DAppVersion=%APP_VERSION% "%PROJECT_ROOT%\packaging\installer\GlassTranslator.iss"
 if errorlevel 1 goto failed
 
