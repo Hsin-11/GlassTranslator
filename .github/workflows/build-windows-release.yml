@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up CPython 3.11 x64
         uses: actions/setup-python@v5
