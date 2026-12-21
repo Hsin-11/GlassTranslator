@@ -15,13 +15,9 @@ from PySide6.QtCore import QObject, QRect, QThread, Signal, QTimer, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-<<<<<<< HEAD
 from glass_translator.config import (
     BASE_DIR, MODE_NAMES, THEMES, ensure_app_dir, load_settings, normalize_glossary, save_settings,
 )
-=======
-from glass_translator.config import MODE_NAMES, THEMES, load_settings, save_settings, ensure_app_dir
->>>>>>> c80c0a6b09695db6e73a37ea0a28dca90a0e2289
 from glass_translator.version import application_version
 from glass_translator.core.history import HistoryManager
 from glass_translator.core.caption_hold import CaptionHoldState

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from glass_translator.config import DEFAULT_THEME, MODE_NAMES, THEMES, normalize_glossary
+from glass_translator.version import application_version
 from glass_translator.ui.design_system.tokens import (
     CONTROL, LAYOUT, RADIUS, SIGNATURE_MOTION, SIGNATURE_SURFACES, SPACING, TYPOGRAPHY,
 )
@@ -413,14 +414,6 @@ def icon(name: str, color: str = "#171717", size: int = 22) -> QIcon:
     return QIcon(pixmap)
 
 
-def apply_shadow(widget: QWidget, blur: int = 24, y: int = 5) -> None:
-    shadow = QGraphicsDropShadowEffect(widget)
-    shadow.setBlurRadius(blur)
-    shadow.setOffset(0, y)
-    shadow.setColor(QColor(0, 0, 0, 48))
-    widget.setGraphicsEffect(shadow)
-
-
 def apply_glass_icon_button(button: "IconButton", theme: dict[str, str]) -> None:
     """Apply a translucent, theme-aware treatment to icon-only controls."""
     panel = QColor(theme.get("panel", "#FFFFFF"))
@@ -574,15 +567,14 @@ class FloatingToolbar(QWidget):
         self._toolbar_border_color = QColor(128, 140, 160, 170)
         self._toolbar_highlight_color = QColor(255, 255, 255, 60)
         self._toolbar_fill_color = QColor(28, 38, 52, 48)
+        self._toolbar_button_palette: dict[str, str] = {}
         self._toolbar_acrylic_enabled = False
         self._toolbar_radius = max(18, min(RADIUS["panel"], int(settings.get("corner_radius", 6)) + 10))
-        self.setWindowTitle("GlassTranslator – نوار کنترل")
-        self.setAccessibleName("نوار کنترل GlassTranslator")
+        self.setWindowTitle("Glass Translator – نوار کنترل")
+        self.setAccessibleName("نوار کنترل Glass Translator")
         self.capture_active = False
         self.icon_color = "#171717"
         self._drag_position: QPoint | None = None
-        self._show_animation: QPropertyAnimation | None = None
-        self._target_window_opacity = 1.0
         self.buttons: dict[str, IconButton] = {}
         self._build()
         self.apply_settings(settings)
@@ -620,7 +612,6 @@ class FloatingToolbar(QWidget):
             button.clicked.connect(signal.emit)
             self.buttons[key] = button
             self.root_layout.addWidget(button)
-        apply_shadow(self, blur=26, y=5)
 
     def apply_settings(self, settings: dict[str, Any]) -> None:
         self.settings = settings
@@ -631,8 +622,9 @@ class FloatingToolbar(QWidget):
         # One application-wide light/dark choice: the floating toolbar never diverges.
         theme = THEMES.get(settings.get("theme", DEFAULT_THEME), THEMES[DEFAULT_THEME])
         color = theme["text"]
-        # The opacity control continues to tune the outline and button surfaces;
-        # the central Acrylic tint is calibrated separately for legible blur.
+        # Opacity controls the glass tint, border and button lenses together.
+        # Keep the actual Windows backdrop visible instead of covering it with
+        # nearly opaque button fills.
         glass_level = max(35, min(100, int(settings.get("opacity", 88))))
         border_color = _blend_color(
             _style_color(theme["border"]), _style_color(theme["focus"]), 0.22
@@ -642,18 +634,31 @@ class FloatingToolbar(QWidget):
         highlight_color.setAlpha(max(42, min(92, 26 + round(glass_level * 0.62))))
         self._toolbar_border_color = border_color
         self._toolbar_highlight_color = highlight_color
-        def _rgba(color: QColor) -> str:
-            return f"rgba({color.red()}, {color.green()}, {color.blue()}, {color.alpha()})"
-        button_alpha = max(150, min(224, 120 + round(glass_level * 1.05)))
+        def _rgba(color: QColor, alpha: int | None = None) -> str:
+            effective_alpha = color.alpha() if alpha is None else max(0, min(255, int(alpha)))
+            return f"rgba({color.red()}, {color.green()}, {color.blue()}, {effective_alpha})"
+
+        # The controls are translucent glass lenses, not opaque tiles.  This
+        # allows the same blurred material to remain visible continuously
+        # between the capsule and its buttons.
+        button_alpha = max(34, min(58, 24 + round(glass_level * 0.34)))
+        hover_alpha = max(68, min(92, 54 + round(glass_level * 0.34)))
+        pressed_alpha = max(104, min(132, 88 + round(glass_level * 0.42)))
+        button_border_alpha = max(46, min(72, 36 + round(glass_level * 0.36)))
         button_panel = _style_color(theme["panel"])
-        button_bg = (
-            f"rgba({button_panel.red()}, {button_panel.green()}, {button_panel.blue()}, {button_alpha})"
-        )
-        hover_bg = theme["accent_soft"]
+        button_bg = _rgba(button_panel, button_alpha)
+        hover_bg = _rgba(_style_color(theme["accent_soft"]), hover_alpha)
+        pressed_bg = _rgba(_style_color(theme["accent_pressed"]), pressed_alpha)
+        button_border = _rgba(_style_color(theme["border"]), button_border_alpha)
+        self._toolbar_button_palette = {
+            "background": button_bg,
+            "hover": hover_bg,
+            "pressed": pressed_bg,
+            "border": button_border,
+        }
         self.icon_color = color
         radius = max(4, min(RADIUS["control"], int(settings.get("corner_radius", 6))))
         self._toolbar_radius = max(18, min(RADIUS["panel"], radius + 10))
-        self._target_window_opacity = 1.0
         self.setWindowOpacity(1.0)
         self.setStyleSheet(f"""
             QWidget#floatingToolbar {{
@@ -662,7 +667,7 @@ class FloatingToolbar(QWidget):
                 border-radius: {self._toolbar_radius}px;
             }}
             QFrame#toolbarDivider {{
-                background: {_qss_rgba(theme['border'], 150)};
+                background: {_qss_rgba(theme['border'], 96)};
                 border: 0;
                 border-radius: 1px;
                 margin: 8px 2px;
@@ -674,12 +679,12 @@ class FloatingToolbar(QWidget):
                 background: transparent;
             }}
             QToolButton:hover {{
-                border: 1px solid {_qss_rgba(theme['focus'], 150)};
-                background: {_qss_rgba(theme['accent_soft'], 205)};
+                border: 1px solid {_qss_rgba(theme['focus'], 126)};
+                background: {hover_bg};
             }}
             QToolButton:pressed {{
-                border: 1px solid {_qss_rgba(theme['accent'], 185)};
-                background: {_qss_rgba(theme['accent_pressed'], 220)};
+                border: 1px solid {_qss_rgba(theme['accent'], 154)};
+                background: {pressed_bg};
             }}
             QToolButton:focus {{
                 border: 1px solid {theme['focus']};
@@ -687,16 +692,22 @@ class FloatingToolbar(QWidget):
             QToolButton:disabled {{ color: {theme['muted']}; background: transparent; }}
         """)
         # Windows Acrylic blurs the actual desktop behind this top-level tool
-        # window.  A low-alpha Qt tint remains as a graceful non-Windows fallback.
+        # window.  The tint is intentionally subtle so it does not become a
+        # separate opaque plate behind the buttons.
         self._apply_native_glass_backdrop(theme)
         self.buttons["status"].setVisible(bool(settings.get("status_log_enabled", True)))
         for key, button in self.buttons.items():
             icon_color = theme["danger"] if key == "quit" else color
             button.setIcon(icon(button.icon_name, color=icon_color))
             if key == "quit":
-                button.set_colors(theme["danger_soft"], theme["danger_soft"], theme["danger_soft"], theme["danger"])
+                button.set_colors(
+                    _rgba(_style_color(theme["danger_soft"]), 92),
+                    _rgba(_style_color(theme["danger_soft"]), 112),
+                    _rgba(_style_color(theme["danger"]), 138),
+                    _rgba(_style_color(theme["danger"]), 158),
+                )
             else:
-                button.set_colors(button_bg, hover_bg, theme["accent_soft"], theme["border"])
+                button.set_colors(button_bg, hover_bg, pressed_bg, button_border)
         self._update_tooltips()
         self.adjustSize()
         self.update()
@@ -705,19 +716,23 @@ class FloatingToolbar(QWidget):
         """Enable native backdrop blur when Windows supports Acrylic accents."""
         panel = _style_color(theme["panel"])
         self._toolbar_fill_color = QColor(panel)
-        self._toolbar_fill_color.setAlpha(44 if self.settings.get("theme") != "روشن" else 34)
+        glass_level = max(35, min(100, int(self.settings.get("opacity", 88))))
+        fill_alpha = max(22, min(38, 18 + round(glass_level * 0.20)))
+        if self.settings.get("theme") == "روشن":
+            fill_alpha = max(18, fill_alpha - 5)
+        self._toolbar_fill_color.setAlpha(fill_alpha)
         try:
             self._toolbar_acrylic_enabled = set_acrylic_backdrop(
                 int(self.winId()),
                 (panel.red(), panel.green(), panel.blue()),
-                alpha=104 if self.settings.get("theme") != "روشن" else 116,
+                alpha=76 if self.settings.get("theme") != "روشن" else 86,
             )
         except (RuntimeError, TypeError, ValueError):
             self._toolbar_acrylic_enabled = False
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        """Paint a translucent glass tint, border and glint over native Acrylic."""
+        """Paint a subtle tint and the crisp outline over native Acrylic."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         bounds = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
@@ -746,27 +761,35 @@ class FloatingToolbar(QWidget):
         super().showEvent(event)
         theme = THEMES.get(self.settings.get("theme", DEFAULT_THEME), THEMES[DEFAULT_THEME])
         self._apply_native_glass_backdrop(theme)
-        if self._show_animation is not None:
-            self._show_animation.stop()
-        # Keep foreground controls fully opaque during the entrance animation.
-        self._show_animation = QPropertyAnimation(self, b"windowOpacity", self)
-        self._show_animation.setDuration(SIGNATURE_MOTION["control_center_entrance"])
-        self._show_animation.setStartValue(0.92)
-        self._show_animation.setEndValue(1.0)
-        self._show_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.setWindowOpacity(0.92)
-        self._show_animation.start()
+        # Avoid flattening a translucent native-backdrop window for a fade.
+        # Button-level hover animations remain active and independent.
+        self.setWindowOpacity(1.0)
+        self.update()
 
     def _update_tooltips(self) -> None:
         capture_name = "pause" if self.capture_active else "play"
         active_theme = THEMES.get(self.settings.get("theme", DEFAULT_THEME), THEMES[DEFAULT_THEME])
+        palette = self._toolbar_button_palette
+
+        def glass_color(value: str, alpha: int) -> str:
+            color_value = _style_color(value)
+            color_value.setAlpha(max(0, min(255, int(alpha))))
+            return f"rgba({color_value.red()}, {color_value.green()}, {color_value.blue()}, {color_value.alpha()})"
+
         capture_color = active_theme["on_accent"] if self.capture_active else active_theme["accent"]
         self.buttons["capture"].setIcon(icon(capture_name, color=capture_color))
         self.buttons["capture"].icon_name = capture_name
         if self.capture_active:
-            self.buttons["capture"].set_colors(active_theme["success"], active_theme["success"], active_theme["accent_pressed"], active_theme["success"])
+            self.buttons["capture"].set_colors(
+                glass_color(active_theme["success_soft"], 104),
+                glass_color(active_theme["success"], 118),
+                glass_color(active_theme["success"], 142),
+                glass_color(active_theme["success"], 168),
+            )
         else:
-            self.buttons["capture"].set_colors(active_theme["accent_soft"], active_theme["panel"], active_theme["accent_soft"], active_theme["border"])
+            self.buttons["capture"].set_colors(
+                palette["background"], palette["hover"], palette["pressed"], palette["border"]
+            )
         capture_tip = "توقف تشخیص متن" if self.capture_active else "شروع خواندن متن"
         self.buttons["capture"].setToolTip(capture_tip)
         self.buttons["capture"].setAccessibleName(capture_tip)
@@ -777,9 +800,16 @@ class FloatingToolbar(QWidget):
         self.buttons["inplace"].setIcon(icon(inplace_name, color=inplace_color))
         self.buttons["inplace"].icon_name = inplace_name
         if inplace_visible:
-            self.buttons["inplace"].set_colors(active_theme["accent_soft"], active_theme["panel"], active_theme["accent_soft"], active_theme["focus"])
+            self.buttons["inplace"].set_colors(
+                glass_color(active_theme["accent_soft"], 62),
+                palette["hover"],
+                palette["pressed"],
+                glass_color(active_theme["focus"], 112),
+            )
         else:
-            self.buttons["inplace"].set_colors(active_theme["panel"], active_theme["accent_soft"], active_theme["accent_soft"], active_theme["border"])
+            self.buttons["inplace"].set_colors(
+                palette["background"], palette["hover"], palette["pressed"], palette["border"]
+            )
         inplace_tip = (
             "مخفی کردن ترجمه روی متن بازی" if getattr(self, "inplace_overlay_visible", True)
             else "نمایش ترجمه روی متن بازی"
@@ -1546,7 +1576,7 @@ class SettingsDialog(QDialog):
         brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand_mark.setFixedSize(46, 46)
         brand_mark.setAccessibleName("Glass Translator")
-        brand_mark.setToolTip("Glass Translator")
+        brand_mark.setToolTip(f"Glass Translator {application_version()}")
         brand_icon = QIcon(str(_ui_resource_path("assets/glass_translator.ico")))
         brand_pixmap = brand_icon.pixmap(QSize(42, 42))
         if brand_pixmap.isNull():
@@ -1565,7 +1595,7 @@ class SettingsDialog(QDialog):
         # Do not set an alignment on the layout itself: that makes Qt shrink it
         # to sizeHint. The labels expand across the available header width and
         # align their Persian text to the physical right edge.
-        eyebrow = QLabel("گلس ترنسلیتر  ·  مرکز کنترل")
+        eyebrow = QLabel(f"گلس ترنسلیتر  ·  نسخه {application_version()}")
         self.header_eyebrow = eyebrow
         eyebrow.setObjectName("settingsEyebrow")
         eyebrow.setLayoutDirection(Qt.LayoutDirection.RightToLeft)

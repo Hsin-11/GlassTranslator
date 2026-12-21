@@ -254,17 +254,6 @@ def _download_one(
     if partial.exists() and item.size is not None and partial.stat().st_size > item.size:
         partial.unlink(missing_ok=True)
 
-    # A process can be interrupted after the final response bytes are flushed
-    # but before the temporary file is atomically promoted. Recover that fully
-    # downloaded file locally instead of issuing a Range request that may get
-    # HTTP 416 from the Hub.
-    if _file_is_valid(partial, item, verify_hash=True):
-        recovered_size = partial.stat().st_size
-        os.replace(partial, destination)
-        if progress:
-            progress(overall_before + recovered_size, total_bytes, item.name)
-        return recovered_size
-
     url = f"{HF_ENDPOINT}/{repo}/resolve/{revision}/{item.name}"
     last_error: Exception | None = None
     for attempt in range(3):
@@ -277,16 +266,6 @@ def _download_one(
             headers["Range"] = f"bytes={offset}-"
         try:
             with session.get(url, headers=headers, stream=True, timeout=(10, 30), allow_redirects=True) as response:
-                if offset and response.status_code == 416:
-                    # The partial offset is no longer accepted by the server.
-                    # Discard it before retrying so the next attempt starts at
-                    # byte zero instead of repeating the same invalid Range.
-                    partial.unlink(missing_ok=True)
-                    if attempt < 2:
-                        continue
-                    raise NLLBModelError(
-                        f"سرور ادامه دانلود {item.name} را نپذیرفت؛ فایل موقت حذف شد. دوباره تلاش کن."
-                    )
                 if offset and response.status_code == 206:
                     content_range = response.headers.get("Content-Range", "")
                     if content_range and not content_range.startswith(f"bytes {offset}-"):
