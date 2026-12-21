@@ -1,0 +1,70 @@
+name: Bug report
+description: Report a reproducible problem in Glass Translator
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      placeholder: 0.4.30
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      placeholder: Windows 11 24H2 (build number)
+    validations:
+      required: true
+  - type: dropdown
+    id: installation_type
+    attributes:
+      label: Installation type
+      options:
+        - Source / Python environment
+        - Portable ZIP
+        - Installer
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware and system architecture
+      placeholder: CPU, RAM, GPU (if relevant), x64/ARM64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Explain the exact steps that lead to the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error message and relevant logs (redacted)
+      description: Remove API keys, personal paths, private URLs and subtitle contents before sharing.
+    validations:
+      required: false
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Screenshots or related files
+      description: Attach a screenshot or a minimal diagnostic file when relevant; redact private information.
+    validations:
+      required: false
