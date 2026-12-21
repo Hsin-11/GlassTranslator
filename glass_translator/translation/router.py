@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from glass_translator.version import USER_AGENT
+
 from typing import Any
 from html import unescape
 import asyncio
@@ -8,6 +10,7 @@ from urllib.parse import urlparse
 from glass_translator.translation.marian import MarianModelError, translate_en_to_fa
 from glass_translator.translation.nllb import NLLBTranslationError
 from glass_translator.translation.nllb_client import translate_nllb_isolated
+from glass_translator.translation.knowledge import TranslationKnowledgeLayer
 
 
 class TranslationError(RuntimeError):
@@ -35,17 +38,39 @@ def translate_text(text: str, settings: dict[str, Any], context: str = "") -> st
         raise TranslationError("متن ورودی خالی است؛ محدوده OCR را بررسی کن.")
 
     mode = str(settings.get("mode", "local")).strip().lower()
+    # Protect glossary phrases before provider-specific tokenization so the same
+    # terminology policy applies to local, cloud, free-online and offline engines.
+    protected = text
+    replacements: dict[str, str] = {}
+    for index, (source, target, case_sensitive, _priority) in enumerate(TranslationKnowledgeLayer.glossary_rules(settings.get("glossary", {}))):
+        marker = f"ZXQTERM{index:04d}QXZ"
+        import re
+        flags = 0 if case_sensitive else re.IGNORECASE
+        pattern = re.compile(r"(?<!\w)" + re.escape(source) + r"(?!\w)", flags)
+        protected, count = pattern.subn(marker, protected)
+        if count:
+            replacements[marker] = target
     if mode == "free_online":
-        return _translate_free_online(text, settings)
-    if mode == "google":
-        return _translate_google_cloud(text, settings)
-    if mode == "offline":
-        return _translate_marian_offline(text, settings)
-    if mode == "offline_nllb":
-        return _translate_nllb_offline(text, settings, profile="fast")
-    if mode == "offline_nllb_quality":
-        return _translate_nllb_offline(text, settings, profile="quality")
-    return _translate_local_ai(text, settings, context)
+        result = _translate_free_online(protected, settings)
+    elif mode == "google":
+        result = _translate_google_cloud(protected, settings)
+    elif mode == "offline":
+        result = _translate_marian_offline(protected, settings)
+    elif mode == "offline_nllb":
+        result = _translate_nllb_offline(protected, settings, profile="fast")
+    elif mode == "offline_nllb_quality":
+        result = _translate_nllb_offline(protected, settings, profile="quality")
+    else:
+        result = _translate_local_ai(protected, settings, context)
+    for marker, target in replacements.items():
+        import re
+        pattern = re.compile(re.escape(marker), re.IGNORECASE)
+        result, restored = pattern.subn(lambda _match, value=target: value, result)
+        if restored == 0:
+            raise TranslationError(
+                "موتور ترجمه یکی از نشانه‌های واژه‌نامه را حفظ نکرد؛ برای جلوگیری از خروجی ناقص، نتیجه پذیرفته نشد."
+            )
+    return result
 
 
 def _translate_google_cloud(text: str, settings: dict[str, Any]) -> str:
@@ -61,7 +86,7 @@ def _translate_google_cloud(text: str, settings: dict[str, Any]) -> str:
             "https://translation.googleapis.com/language/translate/v2",
             params={"key": api_key},
             json={"q": text, "source": "en", "target": "fa", "format": "text", "model": "nmt"},
-            headers={"Content-Type": "application/json", "User-Agent": "GlassTranslator/0.4.7"},
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
             timeout=(5, 25),
         )
         response.raise_for_status()
@@ -171,7 +196,7 @@ def _translate_mozhi(text: str, endpoint: str, engine: str = "google") -> str:
         response = requests.get(
             url,
             params={"engine": engine, "from": "en", "to": "fa", "text": text},
-            headers={"Accept": "application/json", "User-Agent": "GlassTranslator/0.4.7"},
+            headers={"Accept": "application/json", "User-Agent": USER_AGENT},
             timeout=(2, 5),
         )
         response.raise_for_status()
@@ -220,7 +245,7 @@ def _translate_mymemory(text: str) -> str:
             response = requests.get(
                 _MYMEMORY_URL,
                 params={"q": chunk, "langpair": "en|fa", "mt": "1"},
-                headers={"Accept": "application/json", "User-Agent": "GlassTranslator/0.4.7"},
+                headers={"Accept": "application/json", "User-Agent": USER_AGENT},
                 timeout=(2, 7),
             )
             response.raise_for_status()

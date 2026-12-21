@@ -18,11 +18,11 @@ from typing import Callable
 import requests
 
 from glass_translator.config import BASE_DIR
+from glass_translator.version import USER_AGENT
 
 MODEL_LICENSE = "CC-BY-NC-4.0"
 HF_ENDPOINT = os.environ.get("GLASS_TRANSLATOR_HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 INSTALLED_MARKER = ".installed.json"
-USER_AGENT = "GlassTranslator/0.4.7"
 
 
 @dataclass(frozen=True)
@@ -65,12 +65,23 @@ FAST_MODEL_FILES = (
 QUALITY_MODEL_REPO = "JustFrederik/nllb-200-1.3B-ct2-int8"
 QUALITY_MODEL_REVISION = "130b0414988a40bcd8cbd88404c6dac72d6fcaef"
 QUALITY_MODEL_FILES = (
-    ModelFile("model.bin", None),
+    # SHA-256 values are taken from the pinned Hugging Face repository revision.
+    # The model.bin size is recorded from the completed HTTP response, while the
+    # digest pins its exact content independently of rounded Hub size labels.
+    ModelFile(
+        "model.bin",
+        None,
+        "45f1c00ec0c4ffc7f0342e0b49524424674f28b1acdb5d5ff098f9af10498e6e",
+    ),
     ModelFile("config.json", 159),
     ModelFile("sentencepiece.bpe.model", 4_852_054),
     ModelFile("shared_vocabulary.txt", 2_568_098),
     ModelFile("special_tokens_map.json", 3_548),
-    ModelFile("tokenizer.json", 17_331_176),
+    ModelFile(
+        "tokenizer.json",
+        17_331_176,
+        "e316b82de11d0f951f370943b3c438311629547285129b0b81dadabd01bca665",
+    ),
     ModelFile("tokenizer_config.json", 564),
 )
 
@@ -112,6 +123,9 @@ TOTAL_BYTES = MODEL_SPECS["fast"].estimated_total_bytes
 QUALITY_TOTAL_BYTES = MODEL_SPECS["quality"].estimated_total_bytes
 
 _DOWNLOAD_LOCK = threading.Lock()
+# Avoid re-hashing the 1.3 GB Quality weights on every status refresh. A file is
+# revalidated whenever its size, modification time, path, or expected digest changes.
+_HASH_VALIDATION_CACHE: dict[tuple[str, int, int, str], bool] = {}
 
 
 class NLLBModelError(RuntimeError):
@@ -154,12 +168,22 @@ def _file_is_valid(path: Path, item: ModelFile, verify_hash: bool = True) -> boo
     try:
         if not path.is_file():
             return False
-        size = path.stat().st_size
+        stat = path.stat()
+        size = stat.st_size
         if item.size is not None and size != item.size:
             return False
         if item.size is None and size <= 0:
             return False
-        return not (verify_hash and item.sha256) or _sha256(path) == item.sha256
+        if not (verify_hash and item.sha256):
+            return True
+
+        cache_key = (str(path.resolve()), size, stat.st_mtime_ns, item.sha256)
+        cached_result = _HASH_VALIDATION_CACHE.get(cache_key)
+        if cached_result is not None:
+            return cached_result
+        is_valid = _sha256(path) == item.sha256
+        _HASH_VALIDATION_CACHE[cache_key] = is_valid
+        return is_valid
     except OSError:
         return False
 
@@ -177,7 +201,14 @@ def model_is_installed(model_dir: str | Path | None = None, profile: str = "fast
         recorded_files = metadata.get("files", {})
         for item in files:
             path = folder / item.name
-            if not _file_is_valid(path, item, verify_hash=False):
+            # Verify every pinned digest on first check in this process. This is
+            # especially important for Quality 1.3B: its weight file previously
+            # had no pinned checksum and was accepted by size alone.
+            if not _file_is_valid(
+                path,
+                item,
+                verify_hash=(str(profile).lower() == "quality"),
+            ):
                 return False
             # Quality's large model.bin has no hard-coded rounded size. Match the
             # exact byte count captured when this pinned revision was downloaded.

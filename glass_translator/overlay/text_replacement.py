@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import QWidget
 
@@ -26,6 +26,11 @@ class TextReplacementOverlay(QWidget):
         super().__init__(None, flags)
         self.settings = settings.copy()
         self.translation = ""
+        self._processing = False
+        self._phase = 0
+        self._pulse_timer = QTimer(self)
+        self._pulse_timer.setInterval(75)
+        self._pulse_timer.timeout.connect(self._advance_processing_pulse)
         self._theme = THEMES.get(self.settings.get("theme", "روشن"), THEMES["روشن"])
         self.capture_exclusion_applied = False
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -40,6 +45,40 @@ class TextReplacementOverlay(QWidget):
         self._theme = THEMES.get(self.settings.get("theme", "روشن"), THEMES["روشن"])
         self.update()
 
+    def _advance_processing_pulse(self) -> None:
+        self._phase = (self._phase + 1) % 24
+        self.update()
+
+    def stop_processing(self) -> None:
+        self._processing = False
+        self._pulse_timer.stop()
+        if self.translation:
+            self.update()
+        else:
+            self.hide()
+
+    def show_processing(self, region: dict[str, int] | None, text_box: dict[str, int] | None) -> bool:
+        """Show a tiny, low-motion activity pill beside the source subtitle."""
+        if not region or not text_box:
+            return False
+        size = 24
+        x = int(region.get("left", 0)) + int(text_box.get("x", 0)) + int(text_box.get("width", 0)) + 7
+        y = int(region.get("top", 0)) + int(text_box.get("y", 0)) + max(0, (int(text_box.get("height", size)) - size) // 2)
+        left = min(max(int(region.get("left", 0)), x), int(region.get("left", 0)) + int(region.get("width", size)) - size)
+        self._processing = True
+        self._pulse_timer.start()
+        if self.translation:
+            # Keep the last readable caption on screen; the animated indicator
+            # is painted inside its edge rather than replacing the text.
+            self.update()
+            return True
+        self.setGeometry(QRect(left, y, size, size))
+        self.show()
+        self.raise_()
+        self._apply_windows_styles()
+        self.update()
+        return True
+
     def show_translation(
         self,
         region: dict[str, int] | None,
@@ -48,6 +87,8 @@ class TextReplacementOverlay(QWidget):
     ) -> bool:
         translation = str(translation or "").strip()
         if not region or not text_box or not translation:
+            self._pulse_timer.stop()
+            self._processing = False
             self.hide()
             return False
 
@@ -57,7 +98,7 @@ class TextReplacementOverlay(QWidget):
         font.setBold(True)
         metrics = QFontMetrics(font)
         style = str(self.settings.get("caption_style", "glass"))
-        padding_x = 22 if style == "cinematic" else (12 if style == "minimal" else 18)
+        padding_x = 22 if style == "cinematic" else (12 if style == "minimal" else (20 if style == "classic" else 18))
         available_width = max(80, int(region.get("width", 0)) - 12)
         preferred_width = min(available_width, metrics.horizontalAdvance(translation) + padding_x)
         preferred_width = max(int(text_box.get("width", 0)) + 12, preferred_width)
@@ -66,7 +107,7 @@ class TextReplacementOverlay(QWidget):
             0, 0, max(40, preferred_width - padding_x), 2000,
             Qt.TextFlag.TextWordWrap, translation,
         )
-        vertical_padding = 10 if style == "cinematic" else (4 if style == "minimal" else 14)
+        vertical_padding = 10 if style == "cinematic" else (4 if style == "minimal" else (12 if style == "classic" else 14))
         preferred_height = max(metrics.height() + vertical_padding, text_bounds.height() + vertical_padding)
         geometry = calculate_replacement_geometry(
             region,
@@ -81,6 +122,8 @@ class TextReplacementOverlay(QWidget):
             self.hide()
             return False
 
+        self._processing = False
+        self._pulse_timer.stop()
         self.translation = translation
         self.setGeometry(QRect(geometry["left"], geometry["top"], geometry["width"], geometry["height"]))
         self.show()
@@ -124,16 +167,47 @@ class TextReplacementOverlay(QWidget):
             self.capture_exclusion_applied = False
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        if not self.translation:
+        if not self.translation and not self._processing:
             return
         painter = QPainter(self)
+        if self._processing and not self.translation:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            theme = self._theme
+            rect = self.rect().adjusted(1, 1, -1, -1)
+            painter.setPen(QPen(QColor(theme.get("border", "#29384A")), 1))
+            painter.setBrush(QColor(theme.get("panel", "#111824")))
+            painter.drawEllipse(rect)
+            center = QPointF(self.width() / 2, self.height() / 2)
+            accent = QColor(theme.get("accent", "#8CCBFF"))
+            for index in range(3):
+                angle = (self._phase * 15 + index * 120) * 3.141592653589793 / 180
+                import math
+                point = QPointF(center.x() + math.cos(angle) * 6, center.y() + math.sin(angle) * 6)
+                color = QColor(accent)
+                color.setAlpha(100 + int(155 * (0.5 + 0.5 * math.sin((self._phase + index * 5) * 3.141592653589793 / 12))) )
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawEllipse(point, 2.2, 2.2)
+            painter.end()
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         style = str(self.settings.get("caption_style", "glass"))
-        opacity = max(55, min(100, int(self.settings.get("opacity", 88))))
-        radius = max(5, min(16, int(self.settings.get("corner_radius", 8))))
+        opacity = max(35, min(100, int(self.settings.get("caption_opacity", self.settings.get("opacity", 88)))))
+        radius = max(0, min(20, int(self.settings.get("caption_corner_radius", self.settings.get("corner_radius", 8)))))
 
-        if style == "cinematic":
+        if style == "classic":
+            # Classic subtitles use a fully opaque pure-black backing. The
+            # global opacity slider intentionally does not make this style translucent.
+            top = QColor("#000000")
+            bottom = QColor("#000000")
+            border = QColor("#000000")
+            text_color = QColor("#FFFFFF")
+            panel_alpha = 255
+            border_alpha = 255
+            horizontal_inset, vertical_inset = 16, 7
+            radius = min(radius, 4)
+        elif style == "cinematic":
             top = QColor("#171923")
             bottom = QColor("#070A11")
             border = QColor("#C9A96E")
@@ -160,7 +234,12 @@ class TextReplacementOverlay(QWidget):
             border_alpha = 205
             horizontal_inset, vertical_inset = 12, 6
 
-        if style != "minimal":
+        if style == "classic":
+            outer_rect = self.rect().adjusted(0, 0, -1, -1)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#000000"))
+            painter.drawRoundedRect(outer_rect, radius, radius)
+        elif style != "minimal":
             top.setAlpha(panel_alpha)
             bottom.setAlpha(panel_alpha)
             border.setAlpha(border_alpha)
@@ -191,12 +270,30 @@ class TextReplacementOverlay(QWidget):
         text_rect = QRectF(self.rect().adjusted(horizontal_inset, vertical_inset, -horizontal_inset, -vertical_inset))
 
         # A soft shadow keeps light glyphs readable over bright or moving game scenes.
-        painter.setPen(QColor(0, 0, 0, 190))
-        painter.drawText(text_rect.translated(0.8, 1.2), self.translation, option)
+        if style != "classic":
+            painter.setPen(QColor(0, 0, 0, 190))
+            painter.drawText(text_rect.translated(0.8, 1.2), self.translation, option)
         painter.setPen(text_color)
         painter.drawText(text_rect, self.translation, option)
+        if self._processing:
+            # Three restrained animated points communicate active work without
+            # blinking or moving the translated sentence itself.
+            import math
+            dot_x = self.width() - 13
+            dot_y = 9
+            accent = QColor(self._theme.get("accent", "#8CCBFF"))
+            painter.setPen(Qt.PenStyle.NoPen)
+            for index in range(3):
+                phase = (self._phase + index * 6) % 24
+                alpha = 90 + int(145 * (0.5 + 0.5 * math.sin(phase * math.pi / 12)))
+                dot = QColor(accent)
+                dot.setAlpha(alpha)
+                painter.setBrush(dot)
+                painter.drawEllipse(QPointF(dot_x - index * 5, dot_y), 1.6, 1.6)
         painter.end()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self.translation = ""
+        self._processing = False
+        self._pulse_timer.stop()
         super().hideEvent(event)

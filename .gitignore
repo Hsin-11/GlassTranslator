@@ -1,5 +1,6 @@
 # Python / virtual environments
 .venv/
+.venv-build/
 venv/
 env/
 __pycache__/
@@ -47,6 +48,7 @@ assets/fonts/*.ttc
 build/
 dist/
 installer_output/
+release/
 build_staging/
 *.exe
 *.msi

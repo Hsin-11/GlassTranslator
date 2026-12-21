@@ -6,6 +6,7 @@ import json
 import hashlib
 import time
 import threading
+import traceback
 from datetime import datetime
 from typing import Any
 from pathlib import Path
@@ -14,12 +15,18 @@ from PySide6.QtCore import QObject, QRect, QThread, Signal, QTimer, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from glass_translator.config import MODE_NAMES, THEMES, load_settings, save_settings, ensure_app_dir
+from glass_translator.config import (
+    BASE_DIR, MODE_NAMES, THEMES, ensure_app_dir, load_settings, normalize_glossary, save_settings,
+)
+from glass_translator.version import application_version
 from glass_translator.core.history import HistoryManager
 from glass_translator.core.caption_hold import CaptionHoldState
 from glass_translator.ocr.worker import OCRWorker
 from glass_translator.ocr.utils import ocr_profile_details
 from glass_translator.translation.router import TranslationError, translate_text
+from glass_translator.translation.knowledge import (
+    MemoryEntry, TranslationKnowledgeLayer, glossary_fingerprint,
+)
 from glass_translator.core.translation_buffer import (
     FIFOTranslationBuffer,
     TranslationDisplayItem,
@@ -39,8 +46,6 @@ def app_resource_path(relative_path: str) -> Path:
     frozen_root = getattr(sys, "_MEIPASS", None)
     base = Path(frozen_root) if frozen_root else Path(__file__).resolve().parents[1]
     return base / relative_path
-
-
 
 
 def apply_application_palette(app: QApplication, settings: dict[str, Any] | None = None) -> None:
@@ -84,39 +89,26 @@ def apply_application_palette(app: QApplication, settings: dict[str, Any] | None
 
 
 def configure_application_appearance(app: QApplication, settings: dict[str, Any] | None = None) -> str:
-    """Configure a Persian-first RTL interface and load the preferred Persian font."""
+    """Configure Persian-first RTL appearance using fonts installed on the system."""
     apply_application_palette(app, settings)
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
-    fonts_dir = app_resource_path("assets/fonts")
-    loaded_families: list[str] = []
-    if fonts_dir.is_dir():
-        for font_path in sorted(fonts_dir.iterdir()):
-            if font_path.suffix.lower() not in {".ttf", ".otf", ".ttc"}:
-                continue
-            font_id = QFontDatabase.addApplicationFont(str(font_path))
-            if font_id >= 0:
-                loaded_families.extend(QFontDatabase.applicationFontFamilies(font_id))
-
+    # Fonts are intentionally not bundled with the application.  Qt exposes
+    # fonts installed for the current Windows user or system, so a separately
+    # installed Persian family is picked up on the next application launch.
     font_database = QFontDatabase()
     available_families = list(font_database.families())
-    preferred_tokens = ("iransansx", "iransansweb", "iransans")
+    preferred_tokens = ("iransansx", "iransansweb", "iransans", "vazirmatn", "vazir")
 
     def normalized(name: str) -> str:
         return "".join(ch for ch in name.casefold() if ch.isalnum())
 
     font_family = ""
     for token in preferred_tokens:
-        match = next((family for family in loaded_families if token in normalized(family)), None)
+        match = next((family for family in available_families if token in normalized(family)), None)
         if match:
             font_family = match
             break
-    if not font_family:
-        for token in preferred_tokens:
-            match = next((family for family in available_families if token in normalized(family)), None)
-            if match:
-                font_family = match
-                break
     if not font_family:
         font_family = next((family for family in available_families if normalized(family) == "tahoma"), "")
     if not font_family:
@@ -268,6 +260,10 @@ class AppController(QObject):
         self.pending_translation_display = TranslationDisplayQueue(max_pending=128)
         self.current_display_item: TranslationDisplayItem | None = None
         self.caption_hold_state = CaptionHoldState()
+        self.subtitle_clear_timer = QTimer(self)
+        self.subtitle_clear_timer.setSingleShot(True)
+        self.subtitle_clear_timer.setInterval(520)
+        self.subtitle_clear_timer.timeout.connect(self._commit_subtitle_cleared)
         self.translation_display_timer = QTimer(self)
         self.translation_display_timer.setSingleShot(True)
         self.translation_display_timer.timeout.connect(self._advance_translation_display)
@@ -283,6 +279,7 @@ class AppController(QObject):
         # Only remember the currently displayed completed subtitle for OCR deduplication.
         # Translated results are never cached, so a corrected/retried translation is not stale.
         self.last_completed_identity: tuple[str, str] | None = None
+        self.translation_knowledge = TranslationKnowledgeLayer(cache_limit=500, storage_path=BASE_DIR / "translation_memory.sqlite3")
         # Request ids prevent a late result from an earlier occurrence of the same
         # subtitle from being displayed after the subtitle disappeared and reappeared.
         self._translation_request_counter = 0
@@ -371,23 +368,15 @@ class AppController(QObject):
             self.status_log_dialog.set_current_status(text)
             if self.status_log_dialog.isVisible():
                 self.status_log_dialog.append_entry(timestamp, text)
+        if self.settings_dialog is not None and self.settings_dialog.isVisible():
+            self.settings_dialog.set_current_status(text)
+            self.settings_dialog.append_status_entry(timestamp, text)
 
     def show_status_log(self) -> None:
-        # Keep the diagnostic window owned by the long-lived toolbar, not by a
-        # temporary SettingsDialog that is destroyed after the modal closes.
-        if self.status_log_dialog is None:
-            self.status_log_dialog = StatusLogDialog(
-                self.settings, self.status_log_entries, self.current_status, self.toolbar
-            )
-        else:
-            self.status_log_dialog.apply_settings(self.settings)
-            self.status_log_dialog.set_current_status(self.current_status)
         if self.settings_dialog is not None and self.settings_dialog.isVisible():
-            self.status_log_dialog.exec()
-        else:
-            self.status_log_dialog.show()
-            self.status_log_dialog.raise_()
-            self.status_log_dialog.activateWindow()
+            self.settings_dialog.set_workspace_page("status")
+            return
+        self.show_settings("status")
 
     def select_region(self, start_when_selected: bool = False) -> None:
         if self.region_selector is not None and self.region_selector.isVisible():
@@ -688,9 +677,27 @@ class AppController(QObject):
         if backend == "mss":
             self._ensure_capture_safe_overlay()
 
+    def preview_theme(self, theme_name: str) -> None:
+        """Preview a settings-dialog theme across every application window."""
+        selected = str(theme_name or "")
+        if selected not in THEMES:
+            return
+        preview_settings = self.settings.copy()
+        preview_settings["theme"] = selected
+        apply_application_palette(self.app, preview_settings)
+        self.toolbar.apply_settings(preview_settings)
+        self.text_replacement_overlay.apply_settings(preview_settings)
+        if self.region_selector is not None:
+            self.region_selector.theme = THEMES[selected]
+            self.region_selector.update()
+        if self.history_dialog is not None:
+            self.history_dialog.apply_settings(preview_settings)
+        if self.status_log_dialog is not None:
+            self.status_log_dialog.apply_settings(preview_settings)
+
     def toggle_theme(self) -> None:
         """Switch the entire app between light and dark without restarting OCR."""
-        self.settings["theme"] = "تاریک" if self.settings.get("theme", "روشن") == "روشن" else "روشن"
+        self.settings["theme"] = {"روشن": "تاریک", "تاریک": "اورورا", "اورورا": "روشن"}.get(self.settings.get("theme", "روشن"), "تاریک")
         apply_application_palette(self.app, self.settings)
         save_settings(self.settings)
         self.toolbar.apply_settings(self.settings)
@@ -704,7 +711,15 @@ class AppController(QObject):
             self.status_log_dialog.apply_settings(self.settings)
         if self.settings_dialog is not None and self.settings_dialog.isVisible():
             dialog = self.settings_dialog
-            dialog.settings["theme"] = self.settings["theme"]
+            selected_theme = self.settings["theme"]
+            dialog.settings["theme"] = selected_theme
+            dialog._initial_theme = selected_theme
+            theme_index = dialog.theme_combo.findData(selected_theme)
+            was_blocked = dialog.theme_combo.blockSignals(True)
+            if theme_index >= 0:
+                dialog.theme_combo.setCurrentIndex(theme_index)
+            dialog.theme_combo.blockSignals(was_blocked)
+            dialog._apply_theme_style()
             theme_index = dialog.theme_combo.findData(self.settings["theme"])
             was_blocked = dialog.theme_combo.blockSignals(True)
             dialog.theme_combo.setCurrentIndex(theme_index)
@@ -725,20 +740,114 @@ class AppController(QObject):
         self._set_status(f"موتور ترجمه تغییر کرد · {MODE_NAMES.get(self.settings.get('mode', 'local'), self.settings.get('mode', 'local'))}")
         self._refresh_mode_tooltip()
 
-    def show_settings(self) -> None:
-        dialog = SettingsDialog(
-            self.settings, self.toolbar, hotkey_status=self.global_hotkey.status()
-        )
-        self.settings_dialog = dialog
-        dialog.shortcut_requested.connect(self._handle_shortcut_action)
-        dialog.settings_saved.connect(self._apply_settings)
-        dialog.glossary_changed.connect(self._apply_glossary)
-        dialog.test_connection_requested.connect(lambda settings, target=dialog: self._test_connection(settings, target))
-        dialog.status_log_requested.connect(self.show_status_log)
-        dialog.nllb_download_requested.connect(lambda target=dialog: self._start_nllb_download(target, "fast"))
-        dialog.nllb_quality_download_requested.connect(lambda target=dialog: self._start_nllb_download(target, "quality"))
-        dialog.exec()
-        self.settings_dialog = None
+    def show_settings(self, initial_page: str = "overview") -> None:
+        """Open the control center as an independent application-modal window.
+
+        The floating toolbar is a top-most Qt.Tool window.  Parenting a regular
+        QDialog to it can make the dialog inherit awkward transient/stacking
+        behavior on some Windows window managers, leaving the control center
+        behind the game or apparently unopened.  Keep the dialog top-level and
+        manage its lifetime explicitly instead.
+        """
+        existing = self.settings_dialog
+        if existing is not None:
+            if initial_page != "overview":
+                existing.set_workspace_page(initial_page)
+            existing.show()
+            existing.raise_()
+            existing.activateWindow()
+            return
+
+        dialog: SettingsDialog | None = None
+        try:
+            dialog = SettingsDialog(
+                self.settings, parent=None, hotkey_status=self.global_hotkey.status(),
+                history_manager=self.history, status_entries=self.status_log_entries,
+                current_status=self.current_status,
+            )
+            # Use normal top-level dialog flags; never inherit the toolbar's
+            # Tool / Frameless / WindowStaysOnTop flags.
+            dialog.setWindowFlags(
+                Qt.WindowType.Dialog
+                | Qt.WindowType.WindowTitleHint
+                | Qt.WindowType.WindowSystemMenuHint
+                | Qt.WindowType.WindowMinMaxButtonsHint
+                | Qt.WindowType.WindowCloseButtonHint
+                | Qt.WindowType.WindowStaysOnTopHint
+            )
+            dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+            if self.app.windowIcon().isNull() is False:
+                dialog.setWindowIcon(self.app.windowIcon())
+            self.settings_dialog = dialog
+            dialog.shortcut_requested.connect(self._handle_shortcut_action)
+            dialog.theme_preview_requested.connect(self.preview_theme)
+            dialog.settings_saved.connect(self._apply_settings)
+            dialog.glossary_changed.connect(self._apply_glossary)
+            dialog.translation_correction_requested.connect(self._remember_translation_correction)
+            dialog.test_connection_requested.connect(
+                lambda settings, target=dialog: self._test_connection(settings, target)
+            )
+            dialog.status_log_requested.connect(
+                lambda target=dialog: target.set_workspace_page("status")
+            )
+            dialog.nllb_download_requested.connect(
+                lambda target=dialog: self._start_nllb_download(target, "fast")
+            )
+            dialog.nllb_quality_download_requested.connect(
+                lambda target=dialog: self._start_nllb_download(target, "quality")
+            )
+            if initial_page != "overview":
+                dialog.set_workspace_page(initial_page)
+            # History is lazy-created on first visit. Its correction signal is
+            # forwarded by SettingsDialog regardless of when the page is built.
+
+            # Open on the monitor containing the floating toolbar, with a safe
+            # fallback to the primary screen.
+            screen = self.app.screenAt(self.toolbar.frameGeometry().center())
+            if screen is None:
+                screen = self.app.primaryScreen()
+            if screen is not None:
+                area = screen.availableGeometry()
+                target_width = min(dialog.width(), max(720, area.width() - 32))
+                target_height = min(dialog.height(), max(520, area.height() - 48))
+                if (target_width, target_height) != (dialog.width(), dialog.height()):
+                    dialog.resize(target_width, target_height)
+                x = area.x() + max(0, (area.width() - dialog.width()) // 2)
+                y = area.y() + max(0, (area.height() - dialog.height()) // 2)
+                dialog.move(x, y)
+
+            dialog.exec()
+        except Exception as exc:
+            details = traceback.format_exc()
+            try:
+                log_dir = BASE_DIR / "logs"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                (log_dir / "control_center_startup.log").write_text(
+                    details, encoding="utf-8"
+                )
+            except Exception:
+                pass
+            self._set_status(f"باز کردن مرکز کنترل ناموفق بود: {type(exc).__name__}: {exc}")
+            try:
+                log_path = BASE_DIR / "logs" / "control_center_startup.log"
+            except Exception:
+                log_path = Path("control_center_startup.log")
+            message = (
+                f"{type(exc).__name__}: {exc}\n\n"
+                "مرکز کنترل باز نشد. گزارش کامل خطا در این مسیر ذخیره شده است:\n"
+                f"{log_path}"
+            )
+            error_box = QMessageBox(
+                QMessageBox.Icon.Critical, "خطا در باز کردن مرکز کنترل",
+                message, QMessageBox.StandardButton.Ok, None,
+            )
+            error_box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            error_box.exec()
+        finally:
+            if self.settings_dialog is dialog:
+                self.settings_dialog = None
+            if dialog is not None:
+                dialog.deleteLater()
 
     def _start_nllb_download(self, dialog: SettingsDialog, profile: str = "fast") -> None:
         active = next((thread for thread in self.nllb_download_threads if thread.isRunning()), None)
@@ -888,26 +997,60 @@ class AppController(QObject):
 
     def _apply_glossary(self, glossary: dict[str, str]) -> None:
         old_profile = self._translation_profile(self.settings)
-        self.settings["glossary"] = dict(glossary)
+        self.settings["glossary"] = normalize_glossary(glossary)
         if old_profile != self._translation_profile(self.settings):
             self._invalidate_translation_requests()
         save_settings(self.settings)
 
+    def _publish_history_entry(self, entry: Any) -> None:
+        """Push a completed translation into whichever history view is visible."""
+        settings_dialog = self.settings_dialog
+        history_page = getattr(settings_dialog, "history_page", None) if settings_dialog else None
+        if settings_dialog is not None and settings_dialog.isVisible():
+            publish = getattr(settings_dialog, "publish_translation_entry", None)
+            if callable(publish):
+                publish(entry)
+            elif history_page is not None and history_page.isVisible():
+                history_page.prepend_live_entry(entry)
+
+        # Keep compatibility with the legacy standalone dialog if a downstream
+        # integration still constructs it.
+        legacy_dialog = self.history_dialog
+        if (
+            legacy_dialog is not None
+            and legacy_dialog is not history_page
+            and legacy_dialog.isVisible()
+        ):
+            legacy_dialog.prepend_live_entry(entry)
+
+    def _remember_translation_correction(self, original: str, corrected: str) -> None:
+        original = str(original or "").strip()
+        corrected = str(corrected or "").strip()
+        if not original or not corrected:
+            return
+        self.translation_knowledge.remember(MemoryEntry(
+            source=original, target=corrected, approved=True, provenance="history_dialog_correction"
+        ))
+        self._translation_cache_invalidate_for_correction(original)
+        self._set_status("اصلاح ترجمه با تأیید کاربر در حافظه ترجمه ثبت شد")
+
+    def _translation_cache_invalidate_for_correction(self, original: str) -> None:
+        # The correction is recalled before the exact cache on the next occurrence.
+        # Remove matching source entries to prevent an older cached result winning.
+        self.translation_knowledge.invalidate_source(original)
+
     def show_history(self) -> None:
-        if self.history_dialog is None:
-            self.history_dialog = HistoryDialog(self.history, self.settings, self.toolbar)
-        else:
-            self.history_dialog.refresh()
-        self.history_dialog.show()
-        self.history_dialog.raise_()
-        self.history_dialog.activateWindow()
+        if self.settings_dialog is not None and self.settings_dialog.isVisible():
+            self.settings_dialog.set_workspace_page("history")
+            return
+        self.show_settings("history")
 
     def _context_for_translation(self) -> str:
         parts: list[str] = []
         glossary = self.settings.get("glossary", {})
         if isinstance(glossary, dict) and glossary:
             parts.append("PREFERRED GLOSSARY TERMS (English → Persian):")
-            parts.extend(f"{english} → {persian}" for english, persian in glossary.items())
+            parts.extend(f"{english} → {persian}" for english, persian in TranslationKnowledgeLayer.glossary_entries(glossary))
         recent = list(reversed(self.history.items[:3]))
         if recent:
             parts.append("RECENT DIALOGUE CONTEXT:")
@@ -940,17 +1083,21 @@ class AppController(QObject):
                 "nllb-200-1.3b-ct2-int8-pinned" if mode == "offline_nllb_quality"
                 else "nllb-200-distilled-600m-ct2-int8-pinned"
             )
-            profile["cpu_threads"] = max(1, min(4, int(settings.get("nllb_cpu_threads", 1))))
+            try:
+                cpu_threads = int(settings.get("nllb_cpu_threads", 1))
+            except (TypeError, ValueError, OverflowError):
+                cpu_threads = 1
+            profile["cpu_threads"] = max(1, min(4, cpu_threads))
             profile["source"] = "eng_Latn"
             profile["target"] = "pes_Arab"
         else:
             profile["endpoint"] = str(settings.get("lmstudio_base_url", "")).strip().rstrip("/")
             profile["model"] = str(settings.get("lmstudio_model", "")).strip()
-            glossary = settings.get("glossary", {})
-            if isinstance(glossary, dict):
-                profile["glossary_hash"] = hashlib.sha256(
-                    json.dumps(glossary, ensure_ascii=False, sort_keys=True).encode("utf-8")
-                ).hexdigest()[:16]
+
+        # Glossary substitutions are applied by the shared translation router,
+        # so the fingerprint must be engine-independent. Otherwise a glossary
+        # edit could let a stale request overwrite a newer translation.
+        profile["glossary_hash"] = glossary_fingerprint(settings.get("glossary", {}))
         return json.dumps(profile, ensure_ascii=False, sort_keys=True)
 
     @classmethod
@@ -965,6 +1112,7 @@ class AppController(QObject):
 
     def _clear_pending_translation(self) -> None:
         self.translation_debounce_timer.stop()
+        self.subtitle_clear_timer.stop()
         self.pending_translation.clear()
 
     def _invalidate_translation_requests(self) -> None:
@@ -985,6 +1133,11 @@ class AppController(QObject):
         self.current_subtitle_region = None
 
     def _on_subtitle_cleared(self) -> None:
+        # OCR can miss one or two frames during motion, fades or subtitle transitions.
+        # Debounce the clear signal so the caption/status does not blink off and on.
+        self.subtitle_clear_timer.start()
+
+    def _commit_subtitle_cleared(self) -> None:
         self.subtitle_pattern_tracker.end_episode()
         self.last_completed_identity = None
         self._last_completed_episode_id = None
@@ -1006,6 +1159,7 @@ class AppController(QObject):
         text = text.strip()
         if not text:
             return
+        self.subtitle_clear_timer.stop()
         self.subtitle_pattern_tracker.observe(text)
         episode_id = self.subtitle_pattern_tracker.episode_id
         self.subtitle_visible = True
@@ -1038,6 +1192,45 @@ class AppController(QObject):
 
         pending = self.pending_translation.find_episode(episode_id)
         if pending is not None and pending.key == key:
+            return
+
+        memory_entry = self.translation_knowledge.recall(text, context=context)
+        cached_translation = memory_entry.target if memory_entry is not None else None
+        if cached_translation is None:
+            cached_translation = self.translation_knowledge.cache_get(settings, text, context)
+        similar_hit = False
+        if cached_translation is None:
+            # OCR often reads the same subtitle with a different quote, dot or
+            # letter. Reusing the earlier translation keeps wording consistent.
+            cached_translation = self.translation_knowledge.cache_get_similar(settings, text, context)
+            if cached_translation:
+                similar_hit = True
+                self.translation_knowledge.cache_put(settings, text, cached_translation, context)
+        if cached_translation:
+            self._translation_request_counter += 1
+            request_id = self._translation_request_counter
+            self.latest_translation_request_id = request_id
+            self.latest_requested_identity = key
+            self.last_completed_identity = key
+            self._last_completed_episode_id = episode_id
+            history_item = self.history.add(text, cached_translation, str(settings.get("mode", "local")))
+            self._publish_history_entry(history_item)
+            cached_item = TranslationDisplayItem(
+                original=text, translated=cached_translation, mode=str(settings.get("mode", "local")),
+                request_id=request_id, episode_id=episode_id,
+                text_box=self.current_subtitle_box.copy() if self.current_subtitle_box else None,
+                source_region=self.current_subtitle_region.copy() if self.current_subtitle_region else None,
+            )
+            if self.pending_translation_display.offer(cached_item):
+                if self.current_display_item is None or not self.translation_display_timer.isActive():
+                    self._advance_translation_display()
+            if memory_entry is not None:
+                source_label = "حافظه ترجمه تأییدشده"
+            elif similar_hit:
+                source_label = "Cache متن مشابه"
+            else:
+                source_label = "Cache قطعی"
+            self._set_status(f"ترجمه از {source_label} · بدون فراخوانی موتور")
             return
 
         self._translation_request_counter += 1
@@ -1121,7 +1314,11 @@ class AppController(QObject):
             source_region.copy() if source_region else None,
         )
         mode = str(settings.get("mode", "local"))
-        self._set_status(f"مترجم فعال · {MODE_NAMES.get(mode, mode)} · در حال ترجمه")
+        if self.replace_overlay_enabled and text_box and source_region:
+            self.text_replacement_overlay.apply_settings(settings)
+            if self.text_replacement_overlay.show_processing(source_region, text_box):
+                self._ensure_capture_safe_overlay()
+        self._set_status(f"در حال ترجمه · {MODE_NAMES.get(mode, mode)}")
         thread = TranslationThread(text, settings, context, request_id, self)
         thread.result_ready.connect(self._on_translation_result)
         thread.finished.connect(lambda current=thread: self._cleanup_translation_thread(current))
@@ -1151,6 +1348,8 @@ class AppController(QObject):
             self.active_translation_generation == self._translation_generation
             and request_id == self.active_translation_request_id
         )
+        if generation_is_valid:
+            self.text_replacement_overlay.stop_processing()
         has_newer_revision = (
             episode_id is not None and self.pending_translation.contains_episode(episode_id)
         )
@@ -1163,9 +1362,13 @@ class AppController(QObject):
         # therefore suppress a perfectly valid earlier translation. Every
         # finalized episode is now appended to a separate FIFO presentation queue.
         if generation_is_valid and not error_flag and not has_newer_revision:
+            cached = self.translation_knowledge.cache_get(task_settings, original, task_context)
+            if cached:
+                translated = cached
+            else:
+                self.translation_knowledge.cache_put(task_settings, original, translated, task_context)
             history_item = self.history.add(original, translated, mode)
-            if self.history_dialog is not None and self.history_dialog.isVisible():
-                self.history_dialog.prepend_live_entry(history_item)
+            self._publish_history_entry(history_item)
             self.last_completed_identity = key
             self._last_completed_episode_id = episode_id
             display_item = TranslationDisplayItem(
@@ -1213,9 +1416,16 @@ class AppController(QObject):
             else:
                 self._set_status("صف نمایش ترجمه پر است · ترجمه در تاریخچه ذخیره شد")
         elif generation_is_valid and error_flag and request_id == self.active_translation_request_id:
+            if self.current_display_item is not None:
+                self.current_translation_text = self.current_display_item.translated
+                self._show_inplace_translation()
+            else:
+                self.text_replacement_overlay.hide()
             self._set_status(f"خطای ترجمه · {MODE_NAMES.get(mode, mode)}")
 
         self.translation_busy = False
+        if self.text_replacement_overlay.isVisible() and not self.current_translation_text:
+            self.text_replacement_overlay.hide()
         self.active_translation = None
         self.active_translation_identity = None
         self.active_translation_request_id = None
@@ -1312,7 +1522,7 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     initial_settings = load_settings()
     configure_application_appearance(app, initial_settings)
-    app.setApplicationVersion("0.4.29")
+    app.setApplicationVersion(application_version())
     controller = AppController(app)
     # Keep a strong reference while the tool-style windows are active.
     app._glass_translator_controller = controller  # type: ignore[attr-defined]

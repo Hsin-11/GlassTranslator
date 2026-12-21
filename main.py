@@ -1,12 +1,18 @@
-"""Glass Translator launcher and isolated NLLB worker entry point."""
+"""Glass Translator launcher and package validation entry point."""
 from __future__ import annotations
 
 import sys
 
-if "--nllb-worker" in sys.argv:
-    from glass_translator.translation.nllb_worker import main as worker_main
 
-    raise SystemExit(worker_main())
+if "--package-check" in sys.argv:
+    try:
+        check_index = sys.argv.index("--package-check")
+        check_mode = sys.argv[check_index + 1]
+    except (ValueError, IndexError):
+        raise SystemExit(2)
+    from glass_translator.build_checks import run_package_check
+
+    raise SystemExit(run_package_check(check_mode))
 
 from glass_translator.app import main
 
